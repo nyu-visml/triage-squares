@@ -26,7 +26,7 @@ The system never sees the answer keys; they are used only in `04_eval`.
 | `notebooks/01_mnist_export.py` | MNIST (7×7) random forest + SVM → JSON, only to validate our Squares implementation |
 | `notebooks/02_cifar_features.py` | Run once on Colab (GPU): ResNet20 probabilities, CLIP features, thumbnail sprite, answer keys |
 | `notebooks/03_triage.py` | kNN in CLIP space + decision rules → `web/data/cifar10.json`; quick checks and cleanlab baseline |
-| `notebooks/04_eval.ipynb` | Evaluation E1–E6 (to be added) |
+| `notebooks/04_eval.ipynb` | Evaluation E1–E4 and sensitivity analysis (to be added) |
 | `web/` | D3 Squares view (`index.html` with inline styles, `squares.js`) and the JSON it reads |
 | `data/` | Raw data and `.npy` features — **not tracked by git** (shared drive) |
 | `results/` | Figures for the report |
@@ -62,7 +62,7 @@ pip install -r requirements.txt
 # python notebooks/01_mnist_export.py
 
 # Phase 2 – upload 02_cifar_features.py to Colab (GPU runtime), run it,
-#           then download the files it writes into data/ and web/data/sprite.jpg
+#           download phase2_outputs.zip and unzip it in the repository root
 
 # Phase 3 – cause assignment (local)
 # python notebooks/03_triage.py --k 10 --tau 0.6
@@ -85,5 +85,5 @@ cd web && python -m http.server 8000   # open http://localhost:8000
 - [ ] Phase 2 · CIFAR-10 predictions and CLIP features
 - [ ] Phase 3 · Cause assignment + cleanlab baseline
 - [ ] Phase 4 · Cause-aware view
-- [ ] Phase 5 · Evaluation (E1–E6) and case studies
+- [ ] Phase 5 · Evaluation (E1–E4, sensitivity) and case studies
 - [ ] Phase 6 · Final report and demo
