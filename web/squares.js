@@ -295,7 +295,13 @@ const Squares = (() => {
       if (d.cause) c3.append("p").attr("class", "dnote").text(
         d.cause === "label" ? `CLIP gives the prediction ≥ τ: it sides with the model, not the label.`
         : d.cause === "model" ? `CLIP gives the label ≥ τ: the label looks right, the model is wrong.`
-        : `Neither label nor prediction reaches τ in CLIP: the judge is unsure.`);
+        : (() => {
+            const third = d.zs.map((v, c) => ({ c, v })).filter(r => r.c !== d.y && r.c !== d.p)
+                              .sort((a, b) => b.v - a.v)[0];
+            return third && third.v >= opts.tau
+              ? `CLIP favours a third class, ${cls[third.c]} (${third.v.toFixed(2)}): neither the label nor the prediction fits.`
+              : `Neither label nor prediction reaches τ in CLIP: the judge is unsure.`;
+          })());
     } else if (d.nbrs) {
       c3.append("p").attr("class", "dlbl").html(
         `${d.nbrs.length} nearest neighbours (CLIP), most similar first · support: label ${(d.a_y ?? d.f_y).toFixed(1)}, prediction ${suspicion(d).toFixed(1)}`);
@@ -318,8 +324,11 @@ const Squares = (() => {
   function scoreBars(host, d, vec, title, cls, tau) {
     host.append("p").attr("class", "dlbl").text(title);
     const ranked = vec.map((v, c) => ({ c, v })).sort((a, b) => b.v - a.v);
-    let shown = ranked.filter((r, k) => k === 0 || (k < 4 && r.v >= 0.01));
-    if (!shown.some(r => r.c === d.y)) shown = [...shown.slice(0, 3), ranked.find(r => r.c === d.y)];
+    // the given label and the prediction are always shown (the rule reads exactly these two);
+    // the remaining rows go to the highest-scoring other classes with a visible score
+    const must = ranked.filter(r => r.c === d.y || r.c === d.p);
+    const others = ranked.filter(r => r.c !== d.y && r.c !== d.p && r.v >= 0.01).slice(0, Math.max(0, 4 - must.length));
+    const shown = [...must, ...others].sort((a, b) => b.v - a.v);
     const rest = d3.sum(ranked.filter(r => !shown.includes(r)), r => r.v);
     const box = host.append("div").attr("class", "bars");
     const row = box.selectAll("div.bar").data(shown).join("div").attr("class", "bar");
