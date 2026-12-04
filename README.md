@@ -33,7 +33,7 @@ The system never sees the answer keys; they are used only in the evaluation.
 | `notebooks/03b_compare_estimators.py` | v1 vs v2 against CIFAR-10H on a dev / holdout split (evaluation only) |
 | `notebooks/04_eval.ipynb` | Evaluation E1–E4 and sensitivity analysis (to be added) |
 | `web/` | D3 Squares view (`index.html` with inline styles, `squares.js`) and the JSON it reads |
-| `data/` | Raw data and `.npy` features — **not tracked by git** (shared drive) |
+| `data/` | Raw data and `.npy` features — **not tracked by git**; download them from the [data-v2 release](https://github.com/nyu-visml/triage-squares/releases/tag/data-v2) |
 | `results/` | Figures for the report |
 
 ## Decision rule
@@ -75,6 +75,10 @@ pip install -r requirements.txt
 
 # Phase 1 – MNIST baseline (local)
 # python notebooks/01_mnist_export.py
+
+# Data shortcut – skip Phases 2/2b/2c: download triage-squares-data.zip from the data-v2 release
+#   (https://github.com/nyu-visml/triage-squares/releases/tag/data-v2) and run
+#   unzip triage-squares-data.zip -d data/
 
 # Phase 2 – upload 02_cifar_features.py to Colab (GPU runtime), run it,
 #           download phase2_outputs.zip and unzip it in the repository root
