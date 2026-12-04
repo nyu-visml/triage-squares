@@ -28,7 +28,7 @@ Usage:
   python notebooks/03_triage.py                              # v2, tau = 0.6
   python notebooks/03_triage.py --estimator knn --k 10       # v1
   python notebooks/03_triage.py --tau 0.7 --no-export
-  python notebooks/03_triage.py --probs test_probs_resnet56.npy --out cifar10_resnet56.json   # second model
+  python notebooks/03_triage.py --probs test_probs_resnet56.npy --out cifar10_resnet56.json --name ResNet56
 """
 import argparse
 import json
@@ -135,6 +135,22 @@ def load_confirmed_errors(path=DATA / "cifar10_mturk.json"):
         return None
 
 
+def register_model(name, out, dataset="cifar10"):
+    """Add (or update) this model in web/data/manifest.json so the view lists it."""
+    path = WEB / "manifest.json"
+    manifest = json.load(open(path)) if path.exists() else {"datasets": []}
+    ds = next((d for d in manifest["datasets"] if d["id"] == dataset), None)
+    if ds is None:
+        ds = {"id": dataset, "name": "CIFAR-10", "sprite": {"url": "data/sprite.jpg", "cols": 100, "size": 32},
+              "scale": "sqrt", "models": []}
+        manifest["datasets"].insert(0, ds)
+    mid = "".join(ch for ch in name.lower() if ch.isalnum()) or out
+    entry = {"id": mid, "name": name, "file": f"data/{out}"}
+    ds["models"] = [m for m in ds["models"] if m["id"] != mid and m["file"] != entry["file"]] + [entry]
+    json.dump(manifest, open(path, "w"), indent=2, ensure_ascii=False)
+    print(f"registered '{name}' in {path}")
+
+
 # ------------------------------------------------------------------ main
 def main():
     ap = argparse.ArgumentParser()
@@ -143,6 +159,7 @@ def main():
     ap.add_argument("--tau", type=float, default=0.6)
     ap.add_argument("--probs", default="test_probs.npy", help="classifier probabilities in data/ (any model)")
     ap.add_argument("--out", default="cifar10.json", help="output file name in web/data/")
+    ap.add_argument("--name", default="ResNet20", help="model name shown in the view (added to web/data/manifest.json)")
     ap.add_argument("--no-export", action="store_true")
     a = ap.parse_args()
 
@@ -207,6 +224,7 @@ def main():
     with open(WEB / a.out, "w") as f:
         json.dump({"classes": CLASSES, "params": meta, "items": items}, f)
     print(f"wrote {WEB / a.out}")
+    register_model(a.name, a.out)
 
 
 if __name__ == "__main__":

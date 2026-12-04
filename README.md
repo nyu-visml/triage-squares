@@ -88,12 +88,13 @@ pip install -r requirements.txt
 # Phase 3 – cause assignment (local)
 # python notebooks/03_triage.py                         # v2 zero-shot, tau = 0.6
 # python notebooks/03_triage.py --estimator knn --k 10  # v1
-# python notebooks/03_triage.py --probs test_probs_resnet56.npy --out cifar10_resnet56.json
+# python notebooks/03_triage.py --probs test_probs_resnet56.npy --out cifar10_resnet56.json --name ResNet56
+#   (each export is registered in web/data/manifest.json and appears in the Model menu)
 
 # View
 cd web && python -m http.server 8000   # open http://localhost:8000
-#   default: CIFAR-10 (ResNet20 vs ResNet56), Triage view; the toolbar switches dataset,
-#   Original Squares / Triage view and box width (URL: ?ds=mnist, ?view=original, ?scale=linear)
+#   toolbar: dataset, model, optional second model to compare with, Original Squares / Triage
+#   view, box width (URL: ?ds=mnist&m=rf&vs=svm, ?view=original, ?scale=linear)
 ```
 
 ## Data sources

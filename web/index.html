@@ -19,6 +19,7 @@
   .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; }
   .field { display: flex; align-items: center; gap: 8px; }
   .field > .lbl { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .06em; }
+  select:disabled { opacity: .5; cursor: not-allowed; }
   select { font: inherit; padding: 5px 28px 5px 10px; border: 1px solid var(--line); border-radius: 8px; background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23667085' stroke-width='1.5'/%3E%3C/svg%3E") no-repeat right 10px center; appearance: none; color: var(--ink); cursor: pointer; }
   .seg { display: inline-flex; padding: 2px; background: #eef0f3; border-radius: 8px; }
   .seg button { font: inherit; padding: 4px 12px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer; }
@@ -94,12 +95,9 @@
     <span class="sub">Is it the model or the data?</span>
   </div>
   <div class="toolbar">
-    <label class="field"><span class="lbl">Dataset</span>
-      <select id="ds">
-        <option value="cifar">CIFAR-10 · ResNet20 vs ResNet56</option>
-        <option value="mnist">MNIST · Random forest vs SVM</option>
-      </select>
-    </label>
+    <label class="field"><span class="lbl">Dataset</span><select id="ds"></select></label>
+    <label class="field"><span class="lbl">Model</span><select id="model"></select></label>
+    <label class="field"><span class="lbl">Compare with</span><select id="vs"></select></label>
     <div class="field"><span class="lbl">View</span>
       <div class="seg" id="view" role="group" aria-label="View">
         <button type="button" data-v="original">Original Squares</button>
@@ -137,57 +135,65 @@
 
 <script src="squares.js"></script>
 <script>
-  // Default: CIFAR-10, Triage view. URL parameters: ds=cifar|mnist, view=original|triage, scale=linear|sqrt,
-  // or custom data: files=a.json,b.json&titles=A,B
+  // Datasets and models come from data/manifest.json; 03_triage.py adds a model to it when it
+  // exports one, so a new classifier appears here without editing this page.
+  // URL parameters: ds, m (model id), vs (model id to compare with), view=original|triage, scale=linear|sqrt
   const params = new URLSearchParams(location.search);
-  const DATASETS = {
-    cifar: { files: ["data/cifar10.json", "data/cifar10_resnet56.json"], titles: ["ResNet20", "ResNet56"],
-             sprite: { url: "data/sprite.jpg", cols: 100, size: 32 }, scale: "sqrt" },
-    mnist: { files: ["data/mnist_rf.json", "data/mnist_svm.json"], titles: ["Random forest", "SVM"],
-             sprite: null, scale: "linear" },
+  const $ = id => document.getElementById(id);
+  const go = changes => {
+    const q = new URLSearchParams(location.search);
+    Object.entries(changes).forEach(([k, v]) => v == null || v === "" ? q.delete(k) : q.set(k, v));
+    location.search = q.toString();
   };
-  const dsKey = params.get("ds") in DATASETS ? params.get("ds") : "cifar";
-  const ds = DATASETS[dsKey];
-  const files = params.get("files") ? params.get("files").split(",") : ds.files;
-  const titles = params.get("titles") ? params.get("titles").split(",") : ds.titles;
-  const panels = files.map((file, k) => ({ file, title: titles[k] || file }));
-  const sprite = params.get("sprite")
-    ? { url: params.get("sprite"), cols: +(params.get("cols") || 100), size: +(params.get("size") || 32) }
-    : (params.get("files") ? null : ds.sprite);
-  let causeView = params.get("view") !== "original";
-  const scale = params.get("scale") || ds.scale;
-
   const setParam = (k, v) => { const q = new URLSearchParams(location.search); v == null ? q.delete(k) : q.set(k, v);
                                history.replaceState(null, "", "?" + q.toString()); };
   const press = (id, v) => document.querySelectorAll(`#${id} button`).forEach(b => b.setAttribute("aria-pressed", String(b.dataset.v === v)));
-  document.getElementById("ds").value = dsKey;
-  document.getElementById("ds").addEventListener("change", e => { location.search = "?ds=" + e.target.value; });
-  press("scale", scale);
+  const fill = (sel, opts, value) => {
+    sel.innerHTML = opts.map(o => `<option value="${o.id}">${o.name}</option>`).join("");
+    sel.value = value;
+  };
 
-  Squares.render("#app", panels, { sprite, causeView, scale }).then(view => {
-    const hasCauses = view.hasCauses();
-    const viewBtns = document.querySelectorAll("#view button");
-    if (!hasCauses) {
-      causeView = false;
-      viewBtns.forEach(b => { if (b.dataset.v === "triage") { b.disabled = true; b.title = "No cause data for this dataset"; } });
-      view.setCauseView(false);
-    }
-    const sync = () => {
-      press("view", causeView ? "triage" : "original");
-      document.getElementById("cause-legend").style.display = causeView ? "" : "none";
-    };
-    sync();
-    viewBtns.forEach(b => b.addEventListener("click", () => {
-      if (b.disabled) return;
-      causeView = b.dataset.v === "triage";
-      setParam("view", causeView ? null : "original");
-      sync(); view.setCauseView(causeView);
-    }));
-    document.querySelectorAll("#scale button").forEach(b => b.addEventListener("click", () => {
-      press("scale", b.dataset.v); setParam("scale", b.dataset.v); view.setScale(b.dataset.v);
-    }));
+  d3.json("data/manifest.json").then(manifest => {
+    const ds = manifest.datasets.find(d => d.id === params.get("ds")) || manifest.datasets[0];
+    const model = ds.models.find(m => m.id === params.get("m")) || ds.models[0];
+    const other = ds.models.find(m => m.id === params.get("vs") && m.id !== model.id) || null;
+
+    fill($("ds"), manifest.datasets, ds.id);
+    fill($("model"), ds.models, model.id);
+    fill($("vs"), [{ id: "", name: "None" }, ...ds.models.filter(m => m.id !== model.id)], other ? other.id : "");
+    $("vs").disabled = ds.models.length < 2;
+    $("ds").onchange = e => go({ ds: e.target.value, m: null, vs: null });
+    $("model").onchange = e => go({ m: e.target.value, vs: params.get("vs") === e.target.value ? null : params.get("vs") });
+    $("vs").onchange = e => go({ vs: e.target.value || null });
+
+    const panels = [model, ...(other ? [other] : [])].map(m => ({ file: m.file, title: m.name }));
+    let causeView = params.get("view") !== "original";
+    const scale = params.get("scale") || ds.scale || "linear";
+    press("scale", scale);
+    return Squares.render("#app", panels, { sprite: ds.sprite || null, causeView, scale }).then(view => {
+      const viewBtns = document.querySelectorAll("#view button");
+      if (!view.hasCauses()) {
+        causeView = false;
+        viewBtns.forEach(b => { if (b.dataset.v === "triage") { b.disabled = true; b.title = "No cause data for this dataset"; } });
+        view.setCauseView(false);
+      }
+      const sync = () => {
+        press("view", causeView ? "triage" : "original");
+        $("cause-legend").style.display = causeView ? "" : "none";
+      };
+      sync();
+      viewBtns.forEach(b => b.addEventListener("click", () => {
+        if (b.disabled) return;
+        causeView = b.dataset.v === "triage";
+        setParam("view", causeView ? null : "original");
+        sync(); view.setCauseView(causeView);
+      }));
+      document.querySelectorAll("#scale button").forEach(b => b.addEventListener("click", () => {
+        press("scale", b.dataset.v); setParam("scale", b.dataset.v); view.setScale(b.dataset.v);
+      }));
+    });
   }).catch(err => {
-    document.getElementById("app").innerHTML =
+    $("app").innerHTML =
       `<p style="color:#b42318">Could not load data: ${err.message}. Run <code>python -m http.server 8000</code> inside web/ and open http://localhost:8000 (opening the HTML file directly does not work).</p>`;
   });
 </script>
