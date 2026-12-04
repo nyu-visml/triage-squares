@@ -26,7 +26,7 @@ Output:
 
 Usage:
   python notebooks/03_triage.py                              # v2, tau = 0.6
-  python notebooks/03_triage.py --estimator knn --k 10       # v1
+  python notebooks/03_triage.py --estimator knn --k 10       # v1 baseline: prints checks, exports nothing
   python notebooks/03_triage.py --tau 0.7 --no-export
   python notebooks/03_triage.py --probs test_probs_resnet56.npy --out cifar10_resnet56.json --name ResNet56
 """
@@ -146,7 +146,13 @@ def register_model(name, out, dataset="cifar10"):
         manifest["datasets"].insert(0, ds)
     mid = "".join(ch for ch in name.lower() if ch.isalnum()) or out
     entry = {"id": mid, "name": name, "file": f"data/{out}"}
-    ds["models"] = [m for m in ds["models"] if m["id"] != mid and m["file"] != entry["file"]] + [entry]
+    # update an existing entry in place (keeps the menu order, so the default model stays first)
+    for k, m in enumerate(ds["models"]):
+        if m["id"] == mid or m["file"] == entry["file"]:
+            ds["models"][k] = entry
+            break
+    else:
+        ds["models"].append(entry)
     json.dump(manifest, open(path, "w"), indent=2, ensure_ascii=False)
     print(f"registered '{name}' in {path}")
 
@@ -158,10 +164,17 @@ def main():
     ap.add_argument("--k", type=int, default=10, help="neighbours (knn only)")
     ap.add_argument("--tau", type=float, default=0.6)
     ap.add_argument("--probs", default="test_probs.npy", help="classifier probabilities in data/ (any model)")
-    ap.add_argument("--out", default="cifar10.json", help="output file name in web/data/")
+    ap.add_argument("--out", default=None,
+                    help="output file name in web/data/ (default cifar10.json for zeroshot; "
+                         "the knn baseline exports only when --out is given, so it never overwrites the view's data)")
     ap.add_argument("--name", default="ResNet20", help="model name shown in the view (added to web/data/manifest.json)")
     ap.add_argument("--no-export", action="store_true")
     a = ap.parse_args()
+    if a.out is None:
+        if a.estimator == "knn" and not a.no_export:
+            print("v1 (knn) is the comparison baseline: not exporting. Pass --out <file>.json to export it.")
+            a.no_export = True
+        a.out = "cifar10.json"
 
     y = np.load(DATA / "test_labels.npy")
     probs = np.load(DATA / a.probs)

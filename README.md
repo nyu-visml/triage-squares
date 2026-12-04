@@ -91,7 +91,7 @@ pip install -r requirements.txt
 
 # Phase 3 – cause assignment (local)
 # python notebooks/03_triage.py                         # v2 zero-shot, tau = 0.6
-# python notebooks/03_triage.py --estimator knn --k 10  # v1
+# python notebooks/03_triage.py --estimator knn --k 10  # v1 baseline: checks only, no export
 # python notebooks/03_triage.py --probs test_probs_resnet56.npy --out cifar10_resnet56.json --name ResNet56
 #   (each export is registered in web/data/manifest.json and appears in the Model menu)
 
