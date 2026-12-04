@@ -3,8 +3,11 @@
 Inputs (from 02_cifar_features.py, in ./data):
   test_labels.npy, test_probs.npy, clip_test.npy
 Output:
-  web/data/cifar10.json  -- one item per test image: i, y, p, s; errors also get
-                            cause, f_y, f_p and nbrs (indices into the TEST set)
+  web/data/cifar10.json  -- one item per test image: i, y, p, s, probs (10 class scores);
+                            errors also get cause, f_y, f_p and nbrs (indices into the TEST set)
+  data/clip_knn50.npy    -- (10000, 50) CLIP neighbours of every test image, nearest first.
+                            The first k columns are the k-NN for any k <= 50, so the
+                            evaluation (sensitivity analysis) can reuse them without recomputing.
 
 Neighbours are the k nearest OTHER test images in CLIP space (the image itself is
 excluded), so each label is judged only by the labels of other images. With flipped
@@ -19,8 +22,8 @@ f_p doubles as the suspicion score: all errors are reviewed by f_p, highest firs
 The classifier score s is NOT used for assignment, only for ordering inside the view.
 
 Usage:
-  python notebooks/03_triage.py                          # defaults k=10 tau=0.6
-  python notebooks/03_triage.py --emb resnet --no-export # ablation E6, no JSON written
+  python notebooks/03_triage.py                  # defaults k=10 tau=0.6
+  python notebooks/03_triage.py --k 20 --tau 0.7 --no-export
 """
 import argparse
 import json
@@ -112,16 +115,21 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--k", type=int, default=10)
     ap.add_argument("--tau", type=float, default=0.6)
-    ap.add_argument("--emb", choices=["clip", "resnet"], default="clip")
     ap.add_argument("--no-export", action="store_true")
     a = ap.parse_args()
 
     y = np.load(DATA / "test_labels.npy")
     probs = np.load(DATA / "test_probs.npy")
-    emb = np.load(DATA / f"{a.emb}_test.npy")
+    emb = np.load(DATA / "clip_test.npy")
 
     p, s = probs.argmax(1), probs.max(1)
-    nbrs_all = knn(emb, a.k)
+    knn_path = DATA / "clip_knn50.npy"
+    if knn_path.exists():
+        nbrs_all = np.load(knn_path)[:, :a.k]
+    else:
+        nbrs50 = knn(emb, 50)
+        np.save(knn_path, nbrs50)
+        nbrs_all = nbrs50[:, :a.k]
     err, cause, f_y, f_p = triage(y, p, nbrs_all, a.tau)
     nbrs = nbrs_all[err]
     print(f"accuracy {1 - len(err) / len(y):.4f}, {len(err)} errors")
@@ -140,21 +148,24 @@ def main():
         print(f"  recall@50  suspicion   {recall_at(ours, truth, 50):.3f}")
         print(f"  recall@50  score-based {recall_at(err[np.argsort(-s[err])], truth, 50):.3f}")
         try:
-            from cleanlab.filter import find_label_issues
-            cl = find_label_issues(y, probs, return_indices_ranked_by="self_confidence")
-            print(f"  recall@50  cleanlab    {recall_at(np.asarray(cl), truth, 50):.3f}")
+            # full ranking of all 10k images (lowest label quality first), not find_label_issues,
+            # which returns only the flagged subset and would cap cleanlab's recall at large budgets
+            from cleanlab.rank import get_label_quality_scores
+            cl = np.argsort(get_label_quality_scores(y, probs))
+            print(f"  recall@50  cleanlab    {recall_at(cl, truth, 50):.3f}")
         except ImportError:
             print("  (pip install cleanlab for the cleanlab baseline)")
 
     if a.no_export:
         return
-    items = [{"i": int(i), "y": int(y[i]), "p": int(p[i]), "s": round(float(s[i]), 3)}
+    items = [{"i": int(i), "y": int(y[i]), "p": int(p[i]), "s": round(float(s[i]), 3),
+              "probs": [round(float(v), 3) for v in probs[i]]}
              for i in range(len(y))]
     for j, i in enumerate(err):
         items[i].update(cause=cause[j], f_y=round(float(f_y[j]), 2),
                         f_p=round(float(f_p[j]), 2), nbrs=nbrs[j].tolist())
     WEB.mkdir(parents=True, exist_ok=True)
-    meta = {"k": a.k, "tau": a.tau, "emb": a.emb}
+    meta = {"k": a.k, "tau": a.tau, "emb": "clip"}
     with open(WEB / "cifar10.json", "w") as f:
         json.dump({"classes": CLASSES, "params": meta, "items": items}, f)
     print(f"wrote {WEB / 'cifar10.json'}")
