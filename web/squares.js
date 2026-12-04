@@ -1,6 +1,7 @@
-// Squares stacks view (Ren et al., IEEE TVCG 2017), reimplemented in D3 v7.
+// Squares stacks view (Ren et al., IEEE TVCG 2017), reimplemented in D3 v7,
+// plus the Triage Squares cause-aware extension.
 //
-// Encoding (one column per class, score bins on the vertical axis):
+// Baseline encoding (one column per class, score bins on the vertical axis):
 //   right of a class's axis : instances PREDICTED as this class (p == col)
 //       solid   = correct prediction (y == p), coloured by the true class
 //       striped = false positive  (y != p), coloured by the true class y
@@ -12,55 +13,85 @@
 //   inside a bin, errors sit next to the axis and correct predictions further out.
 // Clicking a group lists its instances in the linked table.
 //
-// Input JSON: {classes: [...], items: [{i, y, p, s, ...extra fields}]}
-// Extra fields (e.g. cause, f_y, f_p in CIFAR-10) are shown as extra table columns.
+// Cause-aware extension (only when the data has a `cause` per error, i.e. CIFAR-10).
+// Hue and texture of the main view are NOT changed; causes use lightness, position
+// and interaction only:
+//   - a three-segment grey bar under each column: share of the column's errors
+//     (right side, p == col) per cause; dark = label error, mid = ambiguous,
+//     light = model weakness (residual)
+//   - clicking a segment keeps those errors (and the matching outlines on the left of
+//     the other columns) and fades everything else; the table lists them
+//   - inside a bin, errors are ordered by cause: label error next to the axis,
+//     then ambiguous, then model weakness
+//   - the table shows thumbnails, the neighbour vote and a 10-bar mini chart of the
+//     class scores; clicking a row opens a detail card (image, class scores,
+//     10 nearest neighbours)
+//
+// Input JSON: {classes: [...], items: [{i, y, p, s, probs?, cause?, f_y?, f_p?, nbrs?}]}
 
 const Squares = (() => {
   const BINS = 10;
-  const BASE_KEYS = new Set(["i", "y", "p", "s", "nbrs"]);
   // ColorBrewer Paired, as in the original paper for 6-12 classes (Ren et al., Sec. 4.2).
   const PALETTE = d3.schemePaired;
+  const CAUSES = ["label", "ambiguous", "model"];
+  const CAUSE_NAME = { label: "label error", ambiguous: "ambiguous", model: "model weakness (residual)" };
+  const CAUSE_SHORT = { label: "label error", ambiguous: "ambiguous", model: "model weakness" };
+  const CAUSE_GREY = { label: "#3f3f3c", ambiguous: "#8a8984", model: "#cfcdc4" };
+  const CAUSE_RANK = { label: 0, ambiguous: 1, model: 2 };
+  const C_PRED = "#d9534f", C_LABEL = "#3e6fb0", C_OTHER = "#b8bcc4";
 
   const binOf = s => Math.min(BINS - 1, Math.max(0, Math.floor(s * BINS)));
   const kindLabel = { tp: "Correct", fp: "False positive", fn: "False negative" };
+  const hasCauses = data => data.items.some(d => d.cause);
 
   // ---------------------------------------------------------------- data -> groups
-  function buildGroups(data) {
+  // With byCause, error groups are split further by cause (needed for ordering and
+  // highlighting by cause); correct predictions are never split.
+  function buildGroups(data, byCause = false) {
     const C = data.classes.length;
     const groups = [];
-    // right side: predicted class = column; split by true class
-    const right = d3.group(data.items, d => d.p, d => binOf(d.s), d => d.y);
+    const causeKey = d => (byCause && d.y !== d.p ? d.cause || "" : "");
+    const right = d3.group(data.items, d => d.p, d => binOf(d.s), d => d.y, causeKey);
     for (const [col, byBin] of right)
       for (const [bin, byY] of byBin)
-        for (const [y, items] of byY)
-          groups.push({ side: "right", col, bin, cls: y, kind: y === col ? "tp" : "fp", items });
-    // left side: true class = column; only errors; split by predicted class
+        for (const [y, byC] of byY)
+          for (const [cause, items] of byC)
+            groups.push({ side: "right", col, bin, cls: y, cause, kind: y === col ? "tp" : "fp", items });
     const errors = data.items.filter(d => d.y !== d.p);
-    const left = d3.group(errors, d => d.y, d => binOf(d.s), d => d.p);
+    const left = d3.group(errors, d => d.y, d => binOf(d.s), d => d.p, causeKey);
     for (const [col, byBin] of left)
       for (const [bin, byP] of byBin)
-        for (const [p, items] of byP)
-          groups.push({ side: "left", col, bin, cls: p, kind: "fn", items });
+        for (const [p, byC] of byP)
+          for (const [cause, items] of byC)
+            groups.push({ side: "left", col, bin, cls: p, cause, kind: "fn", items });
 
-    // per-class precision / recall for the column headers
     const stats = d3.range(C).map(c => {
       const tp = data.items.filter(d => d.p === c && d.y === c).length;
       const predicted = data.items.filter(d => d.p === c).length;
       const actual = data.items.filter(d => d.y === c).length;
       return { precision: predicted ? tp / predicted : 0, recall: actual ? tp / actual : 0 };
     });
+    // per column: errors predicted as this class (right side), counted by cause
+    const causeCounts = d3.range(C).map(c => {
+      const cnt = { label: 0, ambiguous: 0, model: 0 };
+      errors.forEach(d => { if (d.p === c && d.cause in cnt) cnt[d.cause]++; });
+      return cnt;
+    });
     const accuracy = data.items.filter(d => d.y === d.p).length / data.items.length;
-    return { groups, stats, accuracy };
+    return { groups, stats, causeCounts, accuracy };
   }
 
-  // stack order inside one bin: errors next to the axis (by class index), then correct
-  function stackOrder(a, b) {
-    if (a.kind === "tp" && b.kind !== "tp") return 1;
-    if (b.kind === "tp" && a.kind !== "tp") return -1;
-    return a.cls - b.cls;
+  // stack order inside one bin: errors next to the axis, correct predictions outside.
+  // Errors: by cause (cause-aware view) and then by class index.
+  function stackOrder(byCause) {
+    return (a, b) => {
+      if (a.kind === "tp" && b.kind !== "tp") return 1;
+      if (b.kind === "tp" && a.kind !== "tp") return -1;
+      if (byCause && a.cause !== b.cause) return (CAUSE_RANK[a.cause] ?? 9) - (CAUSE_RANK[b.cause] ?? 9);
+      return a.cls - b.cls;
+    };
   }
 
-  // largest summed width (in count units) of any one bin, per side
   function maxStack(groups, f) {
     const sums = d3.rollup(groups, v => d3.sum(v, g => f(g.items.length)),
                            g => `${g.side}|${g.col}|${g.bin}`);
@@ -69,33 +100,41 @@ const Squares = (() => {
     return { right, left };
   }
 
+  // does a group belong to the focused (column, cause)?  Right side of that column,
+  // or the matching outlines on the left of the other columns (predicted as that column).
+  const inFocus = (g, focus) => !!focus && g.kind !== "tp" && g.cause === focus.cause &&
+    ((g.side === "right" && g.col === focus.col) || (g.side === "left" && g.cls === focus.col));
+
   // ---------------------------------------------------------------- one panel
   function drawPanel(host, panel, opts) {
-    const { data, title, built, id } = panel;
-    const { groups, stats, accuracy } = built;
+    const { data, title, id } = panel;
+    const causeView = opts.causeView && hasCauses(data);
+    const built = buildGroups(data, causeView);
+    panel.built = built;
+    const { groups, stats, causeCounts, accuracy } = built;
     const C = data.classes.length;
     const color = c => PALETTE[c % PALETTE.length];
 
     const width = Math.max(720, host.node().clientWidth);
-    const m = { top: 62, right: 12, bottom: 16, left: 44 };
+    const m = { top: 62, right: 12, bottom: causeView ? 64 : 16, left: 44 };
     const colW = (width - m.left - m.right) / C;
     const binH = opts.binHeight;
     const plotH = binH * BINS;
-    const axisFrac = 0.36;                       // share of a column left of its axis
-    const leftW = colW * axisFrac - 4;           // room for false negatives
-    const rightW = colW * (1 - axisFrac) - 8;    // room for predictions
+    const axisFrac = 0.36;
+    const leftW = colW * axisFrac - 4;
+    const rightW = colW * (1 - axisFrac) - 8;
     const axisX = c => m.left + c * colW + colW * axisFrac;
-    const binY = b => m.top + (BINS - 1 - b) * binH;   // bin 9 (scores 0.9-1.0) on top
+    const binY = b => m.top + (BINS - 1 - b) * binH;
 
     const f = opts.scale === "sqrt" ? Math.sqrt : n => n;
     const unit = Math.min(rightW / opts.maxStack.right, leftW / Math.max(opts.maxStack.left, 1e-9));
     const widthOf = n => Math.max(opts.minWidth, f(n) * unit);
 
     host.append("div").attr("class", "panel-title")
-      .html(`<b>${title}</b> <span>accuracy ${accuracy.toFixed(3)} · n = ${data.items.length}</span>`);
+      .html(`<b>${title}</b> <span>accuracy ${accuracy.toFixed(3)} · n = ${data.items.length}` +
+            (data.params ? ` · k = ${data.params.k}, τ = ${data.params.tau}` : "") + `</span>`);
     const svg = host.append("svg").attr("width", width).attr("height", m.top + plotH + m.bottom);
 
-    // stripe patterns, one per class
     const defs = svg.append("defs");
     d3.range(C).forEach(c => {
       const pat = defs.append("pattern").attr("id", `${id}-stripe-${c}`)
@@ -106,7 +145,6 @@ const Squares = (() => {
         .attr("stroke", color(c)).attr("stroke-width", 2.2);
     });
 
-    // score axis + horizontal bin guides
     const y = d3.scaleLinear().domain([0, 1]).range([m.top + plotH, m.top]);
     svg.append("g").attr("class", "score-axis").attr("transform", `translate(${m.left - 6},0)`)
       .call(d3.axisLeft(y).ticks(5).tickSize(3));
@@ -114,7 +152,6 @@ const Squares = (() => {
       .attr("x1", m.left).attr("x2", width - m.right)
       .attr("y1", b => y(b / BINS)).attr("y2", b => y(b / BINS));
 
-    // column headers and axes
     const head = svg.append("g").selectAll("g").data(d3.range(C)).join("g");
     head.append("rect").attr("x", c => axisX(c) - 5).attr("y", 12).attr("width", 10).attr("height", 10)
       .attr("fill", c => color(c));
@@ -126,11 +163,11 @@ const Squares = (() => {
     svg.append("g").selectAll("line").data(d3.range(C)).join("line").attr("class", "class-axis")
       .attr("x1", c => axisX(c)).attr("x2", c => axisX(c)).attr("y1", m.top - 6).attr("y2", m.top + plotH);
 
-    // lay out stacks
     const laid = [];
+    const order = stackOrder(causeView);
     for (const [, bucket] of d3.group(groups, g => g.side, g => g.col, g => g.bin).entries()) {
       for (const [, byBin] of bucket) for (const [, gs] of byBin) {
-        gs.sort(stackOrder);
+        gs.sort(order);
         let offset = 0;
         for (const g of gs) {
           const w = widthOf(g.items.length);
@@ -140,7 +177,6 @@ const Squares = (() => {
         }
       }
     }
-    // clip a stack that overflows its half-column (only possible with the minimum width)
     const cell = svg.append("g").attr("class", "cells");
     const rects = cell.selectAll("rect").data(laid).join("rect")
       .attr("class", g => `cell ${g.kind}`)
@@ -150,9 +186,42 @@ const Squares = (() => {
       .attr("stroke-width", g => g.kind === "fn" ? 1.6 : 0.8)
       .on("mousemove", (ev, g) => opts.tooltip.show(ev, tooltipHtml(g, data)))
       .on("mouseleave", () => opts.tooltip.hide())
-      .on("click", (ev, g) => { ev.stopPropagation(); opts.onSelect(panel, g); });
+      .on("click", (ev, g) => { ev.stopPropagation(); opts.onSelect(panel, { type: "group", g }); });
     svg.on("click", () => opts.onSelect(panel, null));
     panel.rects = rects;
+
+    // ---- cause bars under the columns
+    if (causeView) {
+      const barW = colW - 14, barY = m.top + plotH + 10, barH = 11;
+      const bars = svg.append("g").attr("class", "cause-bars");
+      d3.range(C).forEach(c => {
+        const cnt = causeCounts[c], tot = d3.sum(CAUSES, k => cnt[k]);
+        const x0 = m.left + c * colW + 7;
+        let x = x0;
+        bars.append("rect").attr("class", "cause-track").attr("x", x0).attr("y", barY)
+          .attr("width", barW).attr("height", barH);
+        CAUSES.forEach(k => {
+          if (!cnt[k]) return;
+          const w = barW * cnt[k] / tot;
+          bars.append("rect").datum({ col: c, cause: k })
+            .attr("class", "cause-seg").attr("x", x).attr("y", barY).attr("width", w).attr("height", barH)
+            .attr("fill", CAUSE_GREY[k]).attr("tabindex", 0).attr("role", "button")
+            .attr("aria-label", `${data.classes[c]}: ${cnt[k]} ${CAUSE_NAME[k]}`)
+            .on("mousemove", ev => opts.tooltip.show(ev,
+              `<b>${data.classes[c]}</b> · predicted as ${data.classes[c]} but labelled otherwise<br>` +
+              `${cnt[k]} of ${tot} errors: ${CAUSE_NAME[k]}<br><i>click to highlight</i>`))
+            .on("mouseleave", () => opts.tooltip.hide())
+            .on("click", (ev, d) => { ev.stopPropagation(); opts.onSelect(panel, { type: "cause", ...d }); })
+            .on("keydown", (ev, d) => {
+              if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); opts.onSelect(panel, { type: "cause", ...d }); }
+            });
+          x += w;
+        });
+        bars.append("text").attr("class", "cause-count").attr("x", x0).attr("y", barY + barH + 13)
+          .text(`${cnt.label} · ${cnt.ambiguous} · ${cnt.model}`);
+      });
+      panel.segs = bars.selectAll("rect.cause-seg");
+    } else panel.segs = null;
   }
 
   function tooltipHtml(g, data) {
@@ -161,35 +230,155 @@ const Squares = (() => {
     const what = g.kind === "tp" ? `label = prediction = ${cls[g.col]}`
       : g.kind === "fp" ? `predicted ${cls[g.col]}, labeled ${cls[g.cls]}`
       : `labeled ${cls[g.col]}, predicted ${cls[g.cls]}`;
-    return `<b>${kindLabel[g.kind]}</b> · ${n} instance${n === 1 ? "" : "s"}<br>${what}<br>score ${lo}–${hi}`;
+    const cause = g.cause ? `<br>cause: ${CAUSE_NAME[g.cause]}` : "";
+    return `<b>${kindLabel[g.kind]}</b> · ${n} instance${n === 1 ? "" : "s"}<br>${what}<br>score ${lo}–${hi}${cause}`;
   }
 
   // ---------------------------------------------------------------- linked table
-  function renderTable(host, panel, g, opts) {
+  const spriteCss = (sprite, i, px) => ({
+    "background-image": `url(${sprite.url})`,
+    "background-size": `${sprite.cols * px}px auto`,
+    "background-position": `-${(i % sprite.cols) * px}px -${Math.floor(i / sprite.cols) * px}px`,
+  });
+  const thumb = (sel, sprite, i, px) => {
+    const t = sel.append("div").attr("class", "thumb").style("width", `${px}px`).style("height", `${px}px`);
+    Object.entries(spriteCss(sprite, i, px)).forEach(([k, v]) => t.style(k, v));
+    return t;
+  };
+
+  function voteSummary(d, data) {
+    if (!d.nbrs) return "";
+    const byId = data.byId;
+    const cnt = d3.rollups(d.nbrs, v => v.length, j => byId.get(j).y).sort((a, b) => b[1] - a[1]);
+    return cnt.slice(0, 3).map(([c, n]) => `${n} ${data.classes[c]}`).join(" · ") + (cnt.length > 3 ? " · …" : "");
+  }
+
+  function miniBars(td, d) {
+    const W = 5, H = 22, gap = 1;
+    const svg = td.append("svg").attr("class", "mini").attr("width", d.probs.length * (W + gap)).attr("height", H);
+    svg.selectAll("rect").data(d.probs).join("rect")
+      .attr("x", (v, c) => c * (W + gap)).attr("width", W)
+      .attr("y", v => H - Math.max(1, v * H)).attr("height", v => Math.max(1, v * H))
+      .attr("fill", (v, c) => c === d.p ? C_PRED : c === d.y ? C_LABEL : C_OTHER);
+  }
+
+  function detailCard(host, d, data, opts) {
+    const cls = data.classes;
+    const card = host.append("div").attr("class", "dcard");
+    // 1 · image
+    const c1 = card.append("div").attr("class", "dcol");
+    c1.append("p").attr("class", "dlbl").text("Image");
+    thumb(c1, opts.sprite, d.i, 128).classed("big", true);
+    c1.append("p").attr("class", "dmeta").html(
+      `#${d.i}<br>label <b style="color:${C_LABEL}">${cls[d.y]}</b><br>prediction <b style="color:${C_PRED}">${cls[d.p]}</b>` +
+      (d.cause ? `<br>cause: <b>${CAUSE_NAME[d.cause]}</b>` : ""));
+    // 2 · class scores
+    const c2 = card.append("div").attr("class", "dcol");
+    c2.append("p").attr("class", "dlbl").text("Classifier scores");
+    if (d.probs) {
+      const ranked = d.probs.map((v, c) => ({ c, v })).sort((a, b) => b.v - a.v);
+      // top classes with a visible score (at most 4), plus the given label always
+      let shown = ranked.filter((r, k) => k === 0 || (k < 4 && r.v >= 0.01));
+      if (!shown.some(r => r.c === d.y)) shown = [...shown.slice(0, 3), ranked.find(r => r.c === d.y)];
+      const rest = d3.sum(ranked.filter(r => !shown.includes(r)), r => r.v);
+      const row = c2.selectAll("div.bar").data(shown).join("div").attr("class", "bar");
+      row.append("span").attr("class", "bname").text(r => cls[r.c]);
+      row.append("span").attr("class", "btrack").append("span").attr("class", "bfill")
+        .style("width", r => `${Math.max(0.5, r.v * 100)}%`)
+        .style("background", r => r.c === d.p ? C_PRED : r.c === d.y ? C_LABEL : C_OTHER)
+        .style("outline", r => r.c === d.y ? `1.5px solid ${C_LABEL}` : null);
+      row.append("span").attr("class", "bval").text(r => r.v.toFixed(2));
+      c2.append("div").attr("class", "bar muted").html(
+        `<span class="bname">other ${ranked.length - shown.length}</span><span></span><span class="bval">${rest.toFixed(2)}</span>`);
+      c2.append("p").attr("class", "dnote").html(
+        `<i class="sw" style="background:${C_PRED}"></i>prediction <i class="sw" style="background:${C_LABEL}"></i>given label`);
+    }
+    // 3 · neighbours
+    const c3 = card.append("div").attr("class", "dcol");
+    if (d.nbrs) {
+      c3.append("p").attr("class", "dlbl").html(
+        `${d.nbrs.length} nearest neighbours (CLIP), most similar first · f<sub>y</sub> = ${d.f_y.toFixed(1)}, f<sub>p</sub> = ${d.f_p.toFixed(1)}`);
+      const grid = c3.append("div").attr("class", "nbgrid");
+      d.nbrs.forEach(j => {
+        const nb = data.byId.get(j);
+        const col = nb.y === d.p ? C_PRED : nb.y === d.y ? C_LABEL : C_OTHER;
+        const cellDiv = grid.append("div").attr("class", "nb");
+        thumb(cellDiv, opts.sprite, j, 48).style("border-color", col);
+        cellDiv.append("span").text(cls[nb.y]).style("color", nb.y === d.p || nb.y === d.y ? col : null);
+      });
+      c3.append("p").attr("class", "dnote").html(
+        `border = neighbour's label: <b style="color:${C_PRED}">same as prediction</b> · ` +
+        `<b style="color:${C_LABEL}">same as given label</b> · grey = other`);
+    } else c3.append("p").attr("class", "dlbl").text("Correct prediction: no neighbour vote.");
+  }
+
+  function renderTable(host, panel, sel, opts, state) {
     host.selectAll("*").remove();
-    if (!g) { host.append("p").attr("class", "hint").text("Click any box to list its instances here."); return; }
+    if (!sel) {
+      host.append("p").attr("class", "hint").text(
+        hasCauses(panel.data) && opts.causeView
+          ? "Click a box, or a segment of the grey cause bar under a column, to list its instances here."
+          : "Click any box to list its instances here.");
+      return;
+    }
     const { data } = panel, cls = data.classes;
-    const rows = [...g.items].sort((a, b) => b.s - a.s);
-    const extra = [...new Set(rows.flatMap(d => Object.keys(d)))].filter(k => !BASE_KEYS.has(k));
-    host.append("p").attr("class", "table-caption")
-      .html(`${panel.title} · ${tooltipHtml(g, data).replace(/<br>/g, " · ")}` +
-            (rows.length > opts.maxRows ? ` · showing the ${opts.maxRows} highest-scoring` : ""));
+    let items, caption;
+    if (sel.type === "group") {
+      items = sel.g.items;
+      caption = `${panel.title} · ${tooltipHtml(sel.g, data).replace(/<br>/g, " · ")}`;
+    } else {
+      items = data.items.filter(d => d.y !== d.p && d.p === sel.col && d.cause === sel.cause);
+      caption = `${panel.title} · predicted <b>${cls[sel.col]}</b>, labelled otherwise · cause: <b>${CAUSE_NAME[sel.cause]}</b> · ${items.length} instances`;
+    }
+    const withCause = items.some(d => d.cause);
+    const sortBy = withCause ? state.sortBy : "score";
+    const rows = [...items].sort(sortBy === "suspicion"
+      ? (a, b) => (b.f_p ?? -1) - (a.f_p ?? -1) || b.s - a.s
+      : (a, b) => b.s - a.s);
+
+    const bar = host.append("div").attr("class", "table-head");
+    bar.append("p").attr("class", "table-caption").html(
+      caption + (rows.length > opts.maxRows ? ` · showing the first ${opts.maxRows}` : ""));
+    if (withCause) {
+      const sw = bar.append("div").attr("class", "seg-toggle");
+      sw.append("span").text("Sort by");
+      [["score", "score (original Squares)"], ["suspicion", "suspicion f_p"]].forEach(([k, txt]) =>
+        sw.append("button").attr("type", "button").attr("aria-pressed", sortBy === k).text(txt)
+          .on("click", () => { state.sortBy = k; state.openRow = null; renderTable(host, panel, sel, opts, state); }));
+    }
+
+    const cols = ["#", ...(opts.sprite ? ["image"] : []), "label", "prediction", "score",
+                  ...(withCause ? ["cause", "neighbour vote", "f_p"] : []),
+                  ...(items.some(d => d.probs) ? ["class scores"] : [])];
     const table = host.append("table");
-    const cols = ["#", ...(opts.sprite ? ["image"] : []), "label", "prediction", "score", ...extra];
     table.append("thead").append("tr").selectAll("th").data(cols).join("th").text(d => d);
-    const tr = table.append("tbody").selectAll("tr").data(rows.slice(0, opts.maxRows)).join("tr");
-    tr.append("td").text(d => d.i);
-    if (opts.sprite) tr.append("td").append("div").attr("class", "thumb").style("background-image", `url(${opts.sprite.url})`)
-      .style("background-position", d => `-${(d.i % opts.sprite.cols) * opts.sprite.size}px -${Math.floor(d.i / opts.sprite.cols) * opts.sprite.size}px`);
-    tr.append("td").text(d => cls[d.y]);
-    tr.append("td").text(d => cls[d.p]);
-    tr.append("td").text(d => d.s.toFixed(3));
-    extra.forEach(k => tr.append("td").text(d => d[k] ?? ""));
+    const tbody = table.append("tbody");
+    rows.slice(0, opts.maxRows).forEach(d => {
+      const tr = tbody.append("tr").attr("class", "row").classed("open", state.openRow === d.i);
+      tr.append("td").text(d.i);
+      if (opts.sprite) thumb(tr.append("td"), opts.sprite, d.i, 32);
+      tr.append("td").text(cls[d.y]);
+      tr.append("td").text(cls[d.p]);
+      tr.append("td").text(d.s.toFixed(3));
+      if (withCause) {
+        tr.append("td").html(d.cause
+          ? `<i class="sw" style="background:${CAUSE_GREY[d.cause]}"></i>${CAUSE_SHORT[d.cause]}` : "");
+        tr.append("td").attr("class", "vote").text(voteSummary(d, data));
+        tr.append("td").text(d.f_p != null ? d.f_p.toFixed(1) : "");
+      }
+      if (d.probs) miniBars(tr.append("td"), d);
+      if (opts.sprite) {
+        tr.style("cursor", "pointer").on("click", () => {
+          state.openRow = state.openRow === d.i ? null : d.i;
+          renderTable(host, panel, sel, opts, state);
+        });
+        if (state.openRow === d.i)
+          detailCard(tbody.append("tr").attr("class", "detail").append("td").attr("colspan", cols.length), d, data, opts);
+      }
+    });
   }
 
   // ---------------------------------------------------------------- consistency check
-  // Per-class TP / FP / FN counted from the groups that are actually drawn, to compare
-  // with sklearn's confusion matrix (notebooks/check_counts.py).
   function counts(data) {
     const { groups } = buildGroups(data);
     return data.classes.map((name, c) => {
@@ -199,15 +388,15 @@ const Squares = (() => {
     });
   }
 
-
   // ---------------------------------------------------------------- public
-  // panels: [{title, file}]; options: see defaults below
   async function render(root, panelsSpec, options = {}) {
-    const opts = { scale: "linear", binHeight: 24, minWidth: 1.5, maxRows: 200, sprite: null, ...options };
+    const opts = { scale: "linear", binHeight: 24, minWidth: 1.5, maxRows: 200, sprite: null,
+                   causeView: true, ...options };
     const container = d3.select(root);
     const panels = await Promise.all(panelsSpec.map(async (p, k) => {
       const data = await d3.json(p.file);
-      return { ...p, id: `panel${k}`, data, built: buildGroups(data) };
+      data.byId = new Map(data.items.map(d => [d.i, d]));
+      return { ...p, id: `panel${k}`, data };
     }));
 
     panels.forEach(p => { console.log(`Counts drawn for ${p.title}:`); console.table(counts(p.data)); });
@@ -226,30 +415,50 @@ const Squares = (() => {
       };
     })();
 
-    let selected = null;
+    const state = { sortBy: "score", openRow: null };
+    let selected = null;   // {panel, sel}
+    function applySelection(tableHost) {
+      panels.forEach(p => {
+        if (!p.rects) return;
+        const s = selected && selected.panel === p ? selected.sel : null;
+        const other = selected && selected.panel !== p;
+        p.rects.classed("dim", g => other || (!!s && (s.type === "group" ? g !== s.g : !inFocus(g, s))))
+               .classed("selected", g => !!s && s.type === "group" && g === s.g);
+        if (p.segs) p.segs.classed("dim", d => !!s && s.type === "cause" && !(d.col === s.col && d.cause === s.cause))
+                          .classed("selected", d => !!s && s.type === "cause" && d.col === s.col && d.cause === s.cause);
+      });
+      renderTable(tableHost, selected ? selected.panel : panels[0], selected && selected.sel, opts, state);
+    }
     function draw() {
       container.selectAll("*").remove();
       const f = opts.scale === "sqrt" ? Math.sqrt : n => n;
-      // one shared width scale across panels, so the models can be compared directly
-      const ms = panels.map(p => maxStack(p.built.groups, f));
+      const ms = panels.map(p => maxStack(buildGroups(p.data, opts.causeView && hasCauses(p.data)).groups, f));
       const maxStackAll = { right: d3.max(ms, d => d.right), left: d3.max(ms, d => d.left) };
       const views = container.append("div").attr("class", "views");
       const tableHost = container.append("div").attr("class", "instance-table");
-      const onSelect = (panel, g) => {
-        selected = g ? { panel, g } : null;
-        panels.forEach(p => p.rects && p.rects.classed("dim", d => !!selected && !(p === panel && d === g))
-                                            .classed("selected", d => !!selected && p === panel && d === g));
-        renderTable(tableHost, panel, g, opts);
+      const sameSel = (a, b) => a && b && a.type === b.type &&
+        (a.type === "group" ? a.g === b.g : a.col === b.col && a.cause === b.cause);
+      const onSelect = (panel, sel) => {
+        // clicking the same cause segment again clears the highlight
+        selected = sel && !(selected && selected.panel === panel && sel.type === "cause" && sameSel(sel, selected.sel))
+          ? { panel, sel } : null;
+        state.openRow = null;
+        applySelection(tableHost);
       };
       panels.forEach(p => drawPanel(views.append("div").attr("class", "panel"), p,
         { ...opts, maxStack: maxStackAll, tooltip, onSelect }));
-      renderTable(tableHost, panels[0], null, opts);
+      selected = null;
+      applySelection(tableHost);
     }
     draw();
     let t;
     window.addEventListener("resize", () => { clearTimeout(t); t = setTimeout(draw, 150); });
-    return { setScale: s => { opts.scale = s; draw(); } };
+    return {
+      setScale: s => { opts.scale = s; draw(); },
+      setCauseView: v => { opts.causeView = v; draw(); },
+      hasCauses: () => panels.some(p => hasCauses(p.data)),
+    };
   }
 
-  return { render, binOf, counts };
+  return { render, binOf, counts, CAUSE_GREY, CAUSE_NAME };
 })();

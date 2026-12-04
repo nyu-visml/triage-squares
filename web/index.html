@@ -25,7 +25,6 @@
   .score-axis text { fill: var(--muted); font-size: 10px; }
   .score-axis path, .score-axis line { stroke: #b8bec7; }
   .cell { cursor: pointer; transition: opacity .12s; }
-  .cell.dim { opacity: .18; }
   .cell.selected { stroke: var(--ink) !important; stroke-width: 2 !important; }
   .sq-tooltip { position: fixed; pointer-events: none; opacity: 0; background: #1d232e; color: #fff; padding: 6px 9px; border-radius: 6px; font-size: 12px; line-height: 1.45; z-index: 10; max-width: 260px; }
   .instance-table { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
@@ -34,12 +33,54 @@
   table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
   th, td { text-align: left; padding: 4px 10px; border-bottom: 1px solid var(--line); }
   th { color: var(--muted); font-weight: 500; }
-  .thumb { width: 32px; height: 32px; image-rendering: pixelated; }
+  .cause-track { fill: #f2f3f5; }
+  .cause-seg { cursor: pointer; stroke: #fff; stroke-width: 1; transition: opacity .12s; }
+  .cause-seg.dim { opacity: .3; }
+  .cause-seg.selected { stroke: var(--ink); stroke-width: 1.5; }
+  .cause-count { font-size: 10px; fill: var(--muted); font-variant-numeric: tabular-nums; }
+  .cell.dim { opacity: .12; }
+  .toggle { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .toggle button, .seg-toggle button { font: inherit; padding: 3px 10px; border: 0; background: #fff; color: var(--ink); cursor: pointer; }
+  .toggle button + button { border-left: 1px solid var(--line); }
+  .toggle button[aria-pressed="true"], .seg-toggle button[aria-pressed="true"] { background: var(--ink); color: #fff; }
+  .table-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 16px; align-items: baseline; margin-bottom: 8px; }
+  .table-head .table-caption { margin: 0; }
+  .seg-toggle { display: inline-flex; gap: 4px; align-items: center; color: var(--muted); }
+  .seg-toggle button { border: 1px solid var(--line); border-radius: 6px; }
+  .sw { display: inline-block; width: 10px; height: 10px; margin-right: 5px; vertical-align: -1px; border: 1px solid rgba(0,0,0,.08); }
+  tr.row:hover td { background: #f6f7f9; }
+  tr.row.open td { background: #eef2fb; }
+  tr.detail > td { padding: 0 0 12px; background: #eef2fb; }
+  .vote { white-space: nowrap; }
+  .mini { display: block; }
+  .thumb { image-rendering: pixelated; border-radius: 2px; }
+  .dcard { display: grid; grid-template-columns: 150px minmax(220px, 1fr) minmax(320px, 1.4fr); gap: 20px; background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; margin: 0 8px; }
+  .dlbl { margin: 0 0 6px; color: var(--muted); font-size: 12px; }
+  .dmeta { margin: 8px 0 0; line-height: 1.6; }
+  .dnote { margin: 8px 0 0; color: var(--muted); font-size: 11.5px; }
+  .bar { display: grid; grid-template-columns: 76px 1fr 38px; gap: 8px; align-items: center; margin: 4px 0; font-size: 12px; }
+  .bar.muted { color: var(--muted); }
+  .btrack { display: block; height: 10px; }
+  .bfill { display: block; height: 10px; border-radius: 2px; outline-offset: 1px; }
+  .bval { text-align: right; font-variant-numeric: tabular-nums; }
+  .nbgrid { display: grid; grid-template-columns: repeat(5, 54px); gap: 8px 10px; }
+  .nb { display: flex; flex-direction: column; align-items: center; font-size: 11px; color: var(--muted); }
+  .nb .thumb { border: 3px solid; box-sizing: content-box; }
 </style>
 </head>
 <body>
 <header>
   <h1>Triage Squares</h1>
+  <div class="controls">
+    <span class="toggle" id="ds-toggle">
+      <button type="button" data-ds="cifar">CIFAR-10 · ResNet20</button>
+      <button type="button" data-ds="mnist">MNIST · RF vs SVM</button>
+    </span>
+    <span class="toggle" id="view-toggle">
+      <button type="button" data-view="original">Original Squares</button>
+      <button type="button" data-view="cause">Cause-aware</button>
+    </span>
+  </div>
   <div class="controls">
     Box width:
     <label><input type="radio" name="scale" value="linear" checked> proportional to count</label>
@@ -51,23 +92,58 @@
   <span><svg width="22" height="12"><rect width="22" height="12" fill="#1f78b4"/></svg>Solid: correct prediction (color = true class)</span>
   <span><svg width="22" height="12"><defs><pattern id="lg-stripe" patternUnits="userSpaceOnUse" width="4" height="4" patternTransform="rotate(45)"><rect width="4" height="4" fill="#e31a1c" fill-opacity=".18"/><line x1="0" y1="0" x2="0" y2="4" stroke="#e31a1c" stroke-width="2.2"/></pattern></defs><rect width="22" height="12" fill="url(#lg-stripe)" stroke="#e31a1c" stroke-width=".8"/></svg>Striped: false positive, right of the predicted class's axis (color = true class)</span>
   <span><svg width="22" height="12"><rect x="1" y="1" width="20" height="10" fill="#fff" stroke="#33a02c" stroke-width="1.6"/></svg>Outlined: false negative, left of the true class's axis (color = predicted class)</span>
+  <span id="cause-legend">Grey bar under each column = cause of its errors:
+    <i class="sw" style="background:#3f3f3c"></i>label error
+    <i class="sw" style="background:#8a8984"></i>ambiguous
+    <i class="sw" style="background:#cfcdc4"></i>model weakness (residual)</span>
 </div>
 
 <div id="app"></div>
 
 <script src="squares.js"></script>
 <script>
-  // Default: the MNIST model comparison. Other data via the URL, e.g.
-  //   index.html?files=data/cifar10.json&titles=ResNet20
+  // Default: CIFAR-10 with causes. ?ds=mnist shows the MNIST model comparison (Phase 1 check);
+  // ?view=original shows the baseline Squares view. Custom data: ?files=a.json,b.json&titles=A,B
   const params = new URLSearchParams(location.search);
-  const files = (params.get("files") || "data/mnist_rf.json,data/mnist_svm.json").split(",");
-  const titles = (params.get("titles") || "Random forest,SVM").split(",");
+  const DATASETS = {
+    cifar: { files: ["data/cifar10.json"], titles: ["ResNet20 on CIFAR-10 test"],
+             sprite: { url: "data/sprite.jpg", cols: 100, size: 32 } },
+    mnist: { files: ["data/mnist_rf.json", "data/mnist_svm.json"], titles: ["Random forest", "SVM"], sprite: null },
+  };
+  const dsKey = params.get("ds") in DATASETS ? params.get("ds") : "cifar";
+  const ds = DATASETS[dsKey];
+  const files = params.get("files") ? params.get("files").split(",") : ds.files;
+  const titles = params.get("titles") ? params.get("titles").split(",") : ds.titles;
   const panels = files.map((file, k) => ({ file, title: titles[k] || file }));
   const sprite = params.get("sprite")
     ? { url: params.get("sprite"), cols: +(params.get("cols") || 100), size: +(params.get("size") || 32) }
-    : null;
+    : (params.get("files") ? null : ds.sprite);
+  let causeView = params.get("view") !== "original";
 
-  Squares.render("#app", panels, { sprite }).then(view => {
+  const press = (group, attr, val) => document.querySelectorAll(`#${group} button`).forEach(b =>
+    b.setAttribute("aria-pressed", String(b.dataset[attr] === val)));
+  press("ds-toggle", "ds", dsKey);
+  press("view-toggle", "view", causeView ? "cause" : "original");
+  document.querySelectorAll("#ds-toggle button").forEach(b => b.addEventListener("click", () => {
+    const q = new URLSearchParams(); q.set("ds", b.dataset.ds);
+    if (!causeView) q.set("view", "original");
+    location.search = q.toString();
+  }));
+
+  Squares.render("#app", panels, { sprite, causeView }).then(view => {
+    const hasCauses = view.hasCauses();
+    document.getElementById("view-toggle").style.display = hasCauses ? "" : "none";
+    const legend = () => document.getElementById("cause-legend").style.display = hasCauses && causeView ? "" : "none";
+    legend();
+    document.querySelectorAll("#view-toggle button").forEach(b => b.addEventListener("click", () => {
+      causeView = b.dataset.view === "cause";
+      press("view-toggle", "view", b.dataset.view);
+      const q = new URLSearchParams(location.search);
+      causeView ? q.delete("view") : q.set("view", "original");
+      history.replaceState(null, "", "?" + q.toString());
+      legend();
+      view.setCauseView(causeView);
+    }));
     document.querySelectorAll("input[name=scale]").forEach(r =>
       r.addEventListener("change", e => view.setScale(e.target.value)));
   }).catch(err => {

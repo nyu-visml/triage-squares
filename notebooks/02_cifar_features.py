@@ -39,7 +39,7 @@ np.save(f"{OUT}/test_labels.npy", np.array(raw_test.targets))
 norm = T.Compose([T.ToTensor(),
                   T.Normalize([0.4914, 0.4822, 0.4465], [0.2023, 0.1994, 0.2010])])
 model = torch.hub.load("chenyaofo/pytorch-cifar-models", "cifar10_resnet20",
-                       pretrained=True).to(DEV).eval()
+                       pretrained=True, trust_repo=True).to(DEV).eval()
 
 
 @torch.no_grad()

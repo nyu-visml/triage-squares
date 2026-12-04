@@ -69,6 +69,8 @@ pip install -r requirements.txt
 
 # View
 cd web && python -m http.server 8000   # open http://localhost:8000
+#   default: CIFAR-10, cause-aware view; buttons switch to MNIST and to the original Squares view
+#   (URL: ?ds=mnist, ?view=original)
 ```
 
 ## Data sources
@@ -82,8 +84,8 @@ cd web && python -m http.server 8000   # open http://localhost:8000
 ## Status
 
 - [x] Phase 1 · Baseline Squares on MNIST
-- [ ] Phase 2 · CIFAR-10 predictions and CLIP features
-- [ ] Phase 3 · Cause assignment + cleanlab baseline
+- [x] Phase 2 · CIFAR-10 predictions and CLIP features
+- [x] Phase 3 · Cause assignment + cleanlab baseline
 - [ ] Phase 4 · Cause-aware view
 - [ ] Phase 5 · Evaluation (E1–E4, sensitivity) and case studies
 - [ ] Phase 6 · Final report and demo
