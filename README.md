@@ -27,6 +27,7 @@ The system never sees the answer keys; they are used only in the evaluation.
 | --- | --- |
 | `notebooks/01_mnist_export.py` | MNIST (7×7) random forest + SVM → JSON, only to validate our Squares implementation |
 | `notebooks/02_cifar_features.py` | Run once on Colab (GPU): ResNet20 probabilities, CLIP image features, thumbnail sprite, answer keys |
+| `notebooks/02c_second_model.py` | Colab: probabilities of a second CIFAR-10 classifier (default ResNet56) for model comparison |
 | `notebooks/02b_clip_text.py` | CLIP zero-shot class embeddings from the class names (seconds, CPU is fine) |
 | `notebooks/03_triage.py` | Judge + decision rule → `web/data/cifar10.json`; quick checks and cleanlab baseline |
 | `notebooks/03b_compare_estimators.py` | v1 vs v2 against CIFAR-10H on a dev / holdout split (evaluation only) |
@@ -78,17 +79,21 @@ pip install -r requirements.txt
 # Phase 2 – upload 02_cifar_features.py to Colab (GPU runtime), run it,
 #           download phase2_outputs.zip and unzip it in the repository root
 
+# Phase 2c – a second classifier for side-by-side comparison (Colab, about a minute)
+# python 02c_second_model.py cifar10_resnet56   -> data/test_probs_resnet56.npy
+
 # Phase 2b – zero-shot class embeddings (local or Colab)
 # python notebooks/02b_clip_text.py
 
 # Phase 3 – cause assignment (local)
 # python notebooks/03_triage.py                         # v2 zero-shot, tau = 0.6
 # python notebooks/03_triage.py --estimator knn --k 10  # v1
+# python notebooks/03_triage.py --probs test_probs_resnet56.npy --out cifar10_resnet56.json
 
 # View
 cd web && python -m http.server 8000   # open http://localhost:8000
-#   default: CIFAR-10, cause-aware view; buttons switch to MNIST and to the original Squares view
-#   (URL: ?ds=mnist, ?view=original)
+#   default: CIFAR-10 (ResNet20 vs ResNet56), Triage view; the toolbar switches dataset,
+#   Original Squares / Triage view and box width (URL: ?ds=mnist, ?view=original, ?scale=linear)
 ```
 
 ## Data sources

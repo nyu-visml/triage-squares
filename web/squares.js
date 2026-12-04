@@ -276,16 +276,18 @@ const Squares = (() => {
 
   function detailCard(host, d, data, opts) {
     const cls = data.classes;
-    const card = host.append("div").attr("class", "dcard");
+    const triage = !!opts.causeView;
+    const card = host.append("div").attr("class", triage ? "dcard" : "dcard two");
     // 1 · image
     const c1 = card.append("div").attr("class", "dcol");
     c1.append("p").attr("class", "dlbl").text("Image");
     thumb(c1, opts.sprite, d.i, 128).classed("big", true);
     c1.append("p").attr("class", "dmeta").html(
       `#${d.i}<br>label <b style="color:${C_LABEL}">${cls[d.y]}</b><br>prediction <b style="color:${C_PRED}">${cls[d.p]}</b>` +
-      (d.cause ? `<br>cause: <b>${CAUSE_NAME[d.cause]}</b>` : ""));
+      (triage && d.cause ? `<br>cause: <b>${CAUSE_NAME[d.cause]}</b>` : ""));
     // 2 · the classifier's scores
     scoreBars(card.append("div").attr("class", "dcol"), d, d.probs, "Classifier scores (model being diagnosed)", cls, null);
+    if (!triage) return;
     // 3 · the judge's evidence
     const c3 = card.append("div").attr("class", "dcol");
     if (d.zs) {
@@ -353,7 +355,7 @@ const Squares = (() => {
       items = data.items.filter(d => d.y !== d.p && d.p === sel.col && d.cause === sel.cause);
       caption = `${panel.title} · predicted <b>${cls[sel.col]}</b>, labelled otherwise · cause: <b>${CAUSE_NAME[sel.cause]}</b> · ${items.length} instances`;
     }
-    const withCause = items.some(d => d.cause);
+    const withCause = opts.causeView && items.some(d => d.cause);
     const sortBy = withCause ? state.sortBy : "score";
     const rows = [...items].sort(sortBy === "suspicion"
       ? (a, b) => (suspicion(b) ?? -1) - (suspicion(a) ?? -1) || b.s - a.s
@@ -364,13 +366,14 @@ const Squares = (() => {
       caption + (rows.length > opts.maxRows ? ` · showing the first ${opts.maxRows}` : ""));
     if (withCause) {
       const sw = bar.append("div").attr("class", "seg-toggle");
-      sw.append("span").text("Sort by");
-      [["score", "score (original Squares)"], ["suspicion", "suspicion (judge's support for prediction)"]].forEach(([k, txt]) =>
-        sw.append("button").attr("type", "button").attr("aria-pressed", sortBy === k).text(txt)
+      sw.append("span").attr("class", "lbl").text("Sort by");
+      const seg = sw.append("div").attr("class", "seg");
+      [["suspicion", "Suspicion"], ["score", "Classifier score"]].forEach(([k, txt]) =>
+        seg.append("button").attr("type", "button").attr("aria-pressed", sortBy === k).text(txt)
           .on("click", () => { state.sortBy = k; state.openRow = null; renderTable(host, panel, sel, opts, state); }));
     }
 
-    const hasZs = items.some(d => d.zs);
+    const hasZs = withCause && items.some(d => d.zs);
     const cols = ["#", ...(opts.sprite ? ["image"] : []), "label", "prediction", "score",
                   ...(withCause ? ["cause", hasZs ? "CLIP top 2" : "neighbour vote", "suspicion"] : []),
                   ...(items.some(d => d.probs) ? ["classifier scores"] : []),
@@ -419,12 +422,15 @@ const Squares = (() => {
     const opts = { scale: "linear", binHeight: 24, minWidth: 1.5, maxRows: 200, sprite: null,
                    causeView: true, ...options };
     const container = d3.select(root);
-    const panels = await Promise.all(panelsSpec.map(async (p, k) => {
-      const data = await d3.json(p.file);
+    const loaded = await Promise.all(panelsSpec.map(async (p, k) => {
+      let data;
+      try { data = await d3.json(p.file); } catch (e) { console.warn(`skipping ${p.file}: ${e.message}`); return null; }
       if (data.params && data.params.tau != null) opts.tau = data.params.tau;
       data.byId = new Map(data.items.map(d => [d.i, d]));
       return { ...p, id: `panel${k}`, data };
     }));
+    const panels = loaded.filter(Boolean);
+    if (!panels.length) throw new Error("no data file could be loaded");
 
     panels.forEach(p => { console.log(`Counts drawn for ${p.title}:`); console.table(counts(p.data)); });
 
@@ -442,7 +448,7 @@ const Squares = (() => {
       };
     })();
 
-    const state = { sortBy: "score", openRow: null };
+    const state = { sortBy: "suspicion", openRow: null };
     let selected = null;   // {panel, sel}
     function applySelection(tableHost) {
       panels.forEach(p => {
@@ -451,7 +457,7 @@ const Squares = (() => {
         const other = selected && selected.panel !== p;
         p.rects.classed("dim", g => other || (!!s && (s.type === "group" ? g !== s.g : !inFocus(g, s))))
                .classed("selected", g => !!s && s.type === "group" && g === s.g);
-        if (p.segs) p.segs.classed("dim", d => !!s && s.type === "cause" && !(d.col === s.col && d.cause === s.cause))
+        if (p.segs) p.segs.classed("dim", d => other || (!!s && s.type === "cause" && !(d.col === s.col && d.cause === s.cause)))
                           .classed("selected", d => !!s && s.type === "cause" && d.col === s.col && d.cause === s.cause);
       });
       renderTable(tableHost, selected ? selected.panel : panels[0], selected && selected.sel, opts, state);

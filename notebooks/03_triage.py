@@ -28,6 +28,7 @@ Usage:
   python notebooks/03_triage.py                              # v2, tau = 0.6
   python notebooks/03_triage.py --estimator knn --k 10       # v1
   python notebooks/03_triage.py --tau 0.7 --no-export
+  python notebooks/03_triage.py --probs test_probs_resnet56.npy --out cifar10_resnet56.json   # second model
 """
 import argparse
 import json
@@ -140,11 +141,13 @@ def main():
     ap.add_argument("--estimator", choices=["zeroshot", "knn"], default="zeroshot")
     ap.add_argument("--k", type=int, default=10, help="neighbours (knn only)")
     ap.add_argument("--tau", type=float, default=0.6)
+    ap.add_argument("--probs", default="test_probs.npy", help="classifier probabilities in data/ (any model)")
+    ap.add_argument("--out", default="cifar10.json", help="output file name in web/data/")
     ap.add_argument("--no-export", action="store_true")
     a = ap.parse_args()
 
     y = np.load(DATA / "test_labels.npy")
-    probs = np.load(DATA / "test_probs.npy")
+    probs = np.load(DATA / a.probs)
     emb = np.load(DATA / "clip_test.npy").astype(np.float32)
     p, s = probs.argmax(1), probs.max(1)
 
@@ -201,9 +204,9 @@ def main():
             items[i]["nbrs"] = nbrs[j].tolist()
     WEB.mkdir(parents=True, exist_ok=True)
     meta = {"estimator": a.estimator, "tau": a.tau, **({"k": a.k} if a.estimator == "knn" else {})}
-    with open(WEB / "cifar10.json", "w") as f:
+    with open(WEB / a.out, "w") as f:
         json.dump({"classes": CLASSES, "params": meta, "items": items}, f)
-    print(f"wrote {WEB / 'cifar10.json'}")
+    print(f"wrote {WEB / a.out}")
 
 
 if __name__ == "__main__":
