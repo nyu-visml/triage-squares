@@ -6,15 +6,33 @@
 <title>Triage Squares</title>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.9.0/d3.min.js"></script>
 <style>
-  :root { --ink: #1d232e; --muted: #667085; --line: #e3e6eb; --bg: #fafbfc; }
+  :root { --ink: #1d232e; --muted: #667085; --line: #e3e6eb; --bg: #f6f7f9; --accent: #1d232e; }
   * { box-sizing: border-box; }
-  body { margin: 0; padding: 20px 24px 48px; font: 13px/1.5 -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", sans-serif; color: var(--ink); background: var(--bg); }
-  header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 24px; margin-bottom: 8px; }
-  h1 { font-size: 18px; margin: 0; }
-  .controls { display: flex; gap: 16px; align-items: center; color: var(--muted); }
-  .controls label { cursor: pointer; }
-  .legend { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; color: var(--muted); margin: 4px 0 12px; }
-  .legend svg { vertical-align: middle; margin-right: 4px; }
+  body { margin: 0; font: 13px/1.5 -apple-system, BlinkMacSystemFont, "Inter", "PingFang SC", "Segoe UI", sans-serif; color: var(--ink); background: var(--bg); }
+  .topbar { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 24px; padding: 12px 24px; background: #fff; border-bottom: 1px solid var(--line); }
+  .brand { display: flex; align-items: center; gap: 10px; }
+  .mark { display: grid; grid-template-columns: repeat(2, 8px); gap: 2px; }
+  .mark i { width: 8px; height: 8px; border-radius: 1.5px; background: #3f3f3c; }
+  .mark i:nth-child(2) { background: #8a8984; } .mark i:nth-child(3) { background: #cfcdc4; } .mark i:nth-child(4) { background: #1f78b4; }
+  .brand h1 { font-size: 16px; margin: 0; letter-spacing: -.01em; }
+  .brand .sub { color: var(--muted); font-size: 12.5px; }
+  .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; }
+  .field { display: flex; align-items: center; gap: 8px; }
+  .field > .lbl { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .06em; }
+  select:disabled { opacity: .5; cursor: not-allowed; }
+  select { font: inherit; padding: 5px 28px 5px 10px; border: 1px solid var(--line); border-radius: 8px; background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23667085' stroke-width='1.5'/%3E%3C/svg%3E") no-repeat right 10px center; appearance: none; color: var(--ink); cursor: pointer; }
+  .seg { display: inline-flex; padding: 2px; background: #eef0f3; border-radius: 8px; }
+  .seg button { font: inherit; padding: 4px 12px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer; }
+  .seg button[aria-pressed="true"] { background: #fff; color: var(--ink); box-shadow: 0 1px 2px rgba(16,24,40,.12); }
+  .seg button:disabled { cursor: not-allowed; opacity: .45; }
+  main { padding: 16px 24px 48px; }
+  .legend { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 28px; margin: 0 0 14px; padding: 10px 14px; background: #fff; border: 1px solid var(--line); border-radius: 10px; }
+  .lg-group { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+  .lg-title { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .06em; margin-right: 4px; }
+  .chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px 3px 6px; border: 1px solid var(--line); border-radius: 999px; background: #fafbfc; cursor: help; white-space: nowrap; }
+  .chip svg { display: block; }
+  .lg-hint { color: var(--muted); font-size: 12px; }
+  * { box-sizing: border-box; }
   .panel { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 12px 8px 4px; margin-bottom: 14px; overflow-x: auto; }
   .panel-title { padding: 0 8px; font-size: 14px; }
   .panel-title span { color: var(--muted); margin-left: 8px; font-size: 12px; }
@@ -25,7 +43,6 @@
   .score-axis text { fill: var(--muted); font-size: 10px; }
   .score-axis path, .score-axis line { stroke: #b8bec7; }
   .cell { cursor: pointer; transition: opacity .12s; }
-  .cell.dim { opacity: .18; }
   .cell.selected { stroke: var(--ink) !important; stroke-width: 2 !important; }
   .sq-tooltip { position: fixed; pointer-events: none; opacity: 0; background: #1d232e; color: #fff; padding: 6px 9px; border-radius: 6px; font-size: 12px; line-height: 1.45; z-index: 10; max-width: 260px; }
   .instance-table { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
@@ -34,44 +51,149 @@
   table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
   th, td { text-align: left; padding: 4px 10px; border-bottom: 1px solid var(--line); }
   th { color: var(--muted); font-weight: 500; }
-  .thumb { width: 32px; height: 32px; image-rendering: pixelated; }
+  .cause-track { fill: #f2f3f5; }
+  .cause-seg { cursor: pointer; stroke: #fff; stroke-width: 1; transition: opacity .12s; }
+  .cause-seg.dim { opacity: .3; }
+  .cause-seg.selected { stroke: var(--ink); stroke-width: 1.5; }
+  .cause-count { font-size: 10px; fill: var(--muted); font-variant-numeric: tabular-nums; }
+  .cell.dim { opacity: .12; }
+  .table-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 16px; align-items: baseline; margin-bottom: 8px; }
+  .table-head .table-caption { margin: 0; }
+  .seg-toggle { display: inline-flex; gap: 4px; align-items: center; color: var(--muted); }
+  .seg-toggle .lbl { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .06em; }
+  .sw { display: inline-block; width: 10px; height: 10px; margin-right: 5px; vertical-align: -1px; border: 1px solid rgba(0,0,0,.08); }
+  tr.row:hover td { background: #f6f7f9; }
+  tr.row.open td { background: #eef2fb; }
+  tr.detail > td { padding: 0 0 12px; background: #eef2fb; }
+  .vote { white-space: nowrap; }
+  .mini { display: block; }
+  .thumb { image-rendering: pixelated; border-radius: 2px; }
+  .dcard { display: grid; grid-template-columns: 150px minmax(240px, 1fr) minmax(240px, 1fr); gap: 20px; background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; margin: 0 8px; }
+  .dlbl { margin: 0 0 6px; color: var(--muted); font-size: 12px; }
+  .dmeta { margin: 8px 0 0; line-height: 1.6; }
+  .dnote { margin: 8px 0 0; color: var(--muted); font-size: 11.5px; }
+  .bar { display: grid; grid-template-columns: 76px 1fr 38px; gap: 8px; align-items: center; margin: 4px 0; font-size: 12px; }
+  .bar.muted { color: var(--muted); }
+  .btrack { display: block; height: 10px; }
+  .bfill { display: block; height: 10px; border-radius: 2px; outline-offset: 1px; }
+  .bval { text-align: right; font-variant-numeric: tabular-nums; }
+  .nbgrid { display: grid; grid-template-columns: repeat(5, 54px); gap: 8px 10px; }
+  .nb { display: flex; flex-direction: column; align-items: center; font-size: 11px; color: var(--muted); }
+  .nb .thumb { border: 3px solid; box-sizing: content-box; }
+  .bars { position: relative; }
+  .tau { position: relative; height: 14px; margin-left: 84px; margin-right: 46px; }
+  .tau::before { content: ""; position: absolute; left: calc(var(--tau) * 100%); top: -100px; bottom: 0; border-left: 1px dashed #8a919c; }
+  .tau span { position: absolute; left: calc(var(--tau) * 100% + 4px); top: 0; font-size: 11px; color: var(--muted); }
+  .bars { overflow: hidden; }
 </style>
 </head>
 <body>
-<header>
-  <h1>Triage Squares</h1>
-  <div class="controls">
-    Box width:
-    <label><input type="radio" name="scale" value="linear" checked> proportional to count</label>
-    <label><input type="radio" name="scale" value="sqrt"> square root (enlarges small groups)</label>
+<header class="topbar">
+  <div class="brand">
+    <span class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+    <h1>Triage Squares</h1>
+    <span class="sub">Is it the model or the data?</span>
+  </div>
+  <div class="toolbar">
+    <label class="field"><span class="lbl">Dataset</span><select id="ds"></select></label>
+    <label class="field"><span class="lbl">Model</span><select id="model"></select></label>
+    <label class="field"><span class="lbl">Compare with</span><select id="vs"></select></label>
+    <div class="field"><span class="lbl">View</span>
+      <div class="seg" id="view" role="group" aria-label="View">
+        <button type="button" data-v="original" title="The original Squares view: where and how confidently the model errs">Original Squares</button>
+        <button type="button" data-v="triage" title="Adds the likely cause of each error, judged independently by CLIP: suspected label error, ambiguous or model weakness">Triage Squares</button>
+      </div>
+    </div>
+    <div class="field"><span class="lbl">Box width</span>
+      <div class="seg" id="scale" role="group" aria-label="Box width">
+        <button type="button" data-v="linear" title="Width proportional to the number of instances">Linear</button>
+        <button type="button" data-v="sqrt" title="Square root: enlarges small groups such as errors">√ count</button>
+      </div>
+    </div>
   </div>
 </header>
 
-<div class="legend">
-  <span><svg width="22" height="12"><rect width="22" height="12" fill="#1f78b4"/></svg>Solid: correct prediction (color = true class)</span>
-  <span><svg width="22" height="12"><defs><pattern id="lg-stripe" patternUnits="userSpaceOnUse" width="4" height="4" patternTransform="rotate(45)"><rect width="4" height="4" fill="#e31a1c" fill-opacity=".18"/><line x1="0" y1="0" x2="0" y2="4" stroke="#e31a1c" stroke-width="2.2"/></pattern></defs><rect width="22" height="12" fill="url(#lg-stripe)" stroke="#e31a1c" stroke-width=".8"/></svg>Striped: false positive, right of the predicted class's axis (color = true class)</span>
-  <span><svg width="22" height="12"><rect x="1" y="1" width="20" height="10" fill="#fff" stroke="#33a02c" stroke-width="1.6"/></svg>Outlined: false negative, left of the true class's axis (color = predicted class)</span>
-</div>
+<main>
+  <div class="legend">
+    <div class="lg-group">
+      <span class="lg-title" title="Each column is a class. Right of its axis: instances predicted as that class. Left: instances labelled as that class but predicted as another. Height = classifier score.">Encoding</span>
+      <span class="chip" title="Correct prediction, right of the axis; colour = true class"><svg width="16" height="10"><rect width="16" height="10" rx="1.5" fill="#1f78b4"/></svg>Correct</span>
+      <span class="chip" title="False positive: predicted as this column but labelled otherwise; colour = true class"><svg width="16" height="10"><defs><pattern id="lg-st" patternUnits="userSpaceOnUse" width="4" height="4" patternTransform="rotate(45)"><rect width="4" height="4" fill="#e31a1c" fill-opacity=".18"/><line x1="0" y1="0" x2="0" y2="4" stroke="#e31a1c" stroke-width="2.2"/></pattern></defs><rect width="16" height="10" rx="1.5" fill="url(#lg-st)" stroke="#e31a1c" stroke-width=".8"/></svg>False positive</span>
+      <span class="chip" title="False negative: labelled as this column but predicted as another, left of the axis; colour = predicted class"><svg width="16" height="10"><rect x=".8" y=".8" width="14.4" height="8.4" rx="1.5" fill="#fff" stroke="#33a02c" stroke-width="1.6"/></svg>False negative</span>
+    </div>
+    <div class="lg-group" id="cause-legend">
+      <span class="lg-title" title="Grey bar under each column: share of its false positives by cause, judged independently by CLIP">Error cause</span>
+      <span class="chip" title="CLIP sides with the prediction: the label may be wrong — check the image"><svg width="16" height="10"><rect width="16" height="10" rx="1.5" fill="#3f3f3c"/></svg>Suspected label error</span>
+      <span class="chip" title="CLIP is unsure between label and prediction"><svg width="16" height="10"><rect width="16" height="10" rx="1.5" fill="#8a8984"/></svg>Ambiguous</span>
+      <span class="chip" title="CLIP sides with the label: the model is wrong (residual category)"><svg width="16" height="10"><rect width="16" height="10" rx="1.5" fill="#cfcdc4"/></svg>Model weakness</span>
+      <span class="lg-hint">Click a grey bar segment to highlight its errors</span>
+    </div>
+  </div>
 
-<div id="app"></div>
+  <div id="app"></div>
+</main>
 
 <script src="squares.js"></script>
 <script>
-  // Default: the MNIST model comparison. Other data via the URL, e.g.
-  //   index.html?files=data/cifar10.json&titles=ResNet20
+  // Datasets and models come from data/manifest.json; 03_triage.py adds a model to it when it
+  // exports one, so a new classifier appears here without editing this page.
+  // URL parameters: ds, m (model id), vs (model id to compare with), view=original|triage, scale=linear|sqrt
   const params = new URLSearchParams(location.search);
-  const files = (params.get("files") || "data/mnist_rf.json,data/mnist_svm.json").split(",");
-  const titles = (params.get("titles") || "Random forest,SVM").split(",");
-  const panels = files.map((file, k) => ({ file, title: titles[k] || file }));
-  const sprite = params.get("sprite")
-    ? { url: params.get("sprite"), cols: +(params.get("cols") || 100), size: +(params.get("size") || 32) }
-    : null;
+  const $ = id => document.getElementById(id);
+  const go = changes => {
+    const q = new URLSearchParams(location.search);
+    Object.entries(changes).forEach(([k, v]) => v == null || v === "" ? q.delete(k) : q.set(k, v));
+    location.search = q.toString();
+  };
+  const setParam = (k, v) => { const q = new URLSearchParams(location.search); v == null ? q.delete(k) : q.set(k, v);
+                               history.replaceState(null, "", "?" + q.toString()); };
+  const press = (id, v) => document.querySelectorAll(`#${id} button`).forEach(b => b.setAttribute("aria-pressed", String(b.dataset.v === v)));
+  const fill = (sel, opts, value) => {
+    sel.innerHTML = opts.map(o => `<option value="${o.id}">${o.name}</option>`).join("");
+    sel.value = value;
+  };
 
-  Squares.render("#app", panels, { sprite }).then(view => {
-    document.querySelectorAll("input[name=scale]").forEach(r =>
-      r.addEventListener("change", e => view.setScale(e.target.value)));
+  d3.json("data/manifest.json").then(manifest => {
+    const ds = manifest.datasets.find(d => d.id === params.get("ds")) || manifest.datasets[0];
+    const model = ds.models.find(m => m.id === params.get("m")) || ds.models[0];
+    const other = ds.models.find(m => m.id === params.get("vs") && m.id !== model.id) || null;
+
+    fill($("ds"), manifest.datasets, ds.id);
+    fill($("model"), ds.models, model.id);
+    fill($("vs"), [{ id: "", name: "None" }, ...ds.models.filter(m => m.id !== model.id)], other ? other.id : "");
+    $("vs").disabled = ds.models.length < 2;
+    $("ds").onchange = e => go({ ds: e.target.value, m: null, vs: null });
+    $("model").onchange = e => go({ m: e.target.value, vs: params.get("vs") === e.target.value ? null : params.get("vs") });
+    $("vs").onchange = e => go({ vs: e.target.value || null });
+
+    const panels = [model, ...(other ? [other] : [])].map(m => ({ file: m.file, title: m.name }));
+    let causeView = params.get("view") !== "original";
+    const scale = params.get("scale") || ds.scale || "linear";
+    press("scale", scale);
+    return Squares.render("#app", panels, { sprite: ds.sprite || null, causeView, scale }).then(view => {
+      const viewBtns = document.querySelectorAll("#view button");
+      if (!view.hasCauses()) {
+        causeView = false;
+        viewBtns.forEach(b => { if (b.dataset.v === "triage") { b.disabled = true; b.title = "No cause data for this dataset"; } });
+        view.setCauseView(false);
+      }
+      const sync = () => {
+        press("view", causeView ? "triage" : "original");
+        $("cause-legend").style.display = causeView ? "" : "none";
+      };
+      sync();
+      viewBtns.forEach(b => b.addEventListener("click", () => {
+        if (b.disabled) return;
+        causeView = b.dataset.v === "triage";
+        setParam("view", causeView ? null : "original");
+        sync(); view.setCauseView(causeView);
+      }));
+      document.querySelectorAll("#scale button").forEach(b => b.addEventListener("click", () => {
+        press("scale", b.dataset.v); setParam("scale", b.dataset.v); view.setScale(b.dataset.v);
+      }));
+    });
   }).catch(err => {
-    document.getElementById("app").innerHTML =
+    $("app").innerHTML =
       `<p style="color:#b42318">Could not load data: ${err.message}. Run <code>python -m http.server 8000</code> inside web/ and open http://localhost:8000 (opening the HTML file directly does not work).</p>`;
   });
 </script>

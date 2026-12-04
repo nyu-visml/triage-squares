@@ -1,0 +1,44 @@
+{
+  "datasets": [
+    {
+      "id": "cifar10",
+      "name": "CIFAR-10",
+      "sprite": {
+        "url": "data/sprite.jpg",
+        "cols": 100,
+        "size": 32
+      },
+      "scale": "sqrt",
+      "models": [
+        {
+          "id": "resnet20",
+          "name": "ResNet20",
+          "file": "data/cifar10.json"
+        },
+        {
+          "id": "resnet56",
+          "name": "ResNet56",
+          "file": "data/cifar10_resnet56.json"
+        }
+      ]
+    },
+    {
+      "id": "mnist",
+      "name": "MNIST (7×7)",
+      "sprite": null,
+      "scale": "linear",
+      "models": [
+        {
+          "id": "rf",
+          "name": "Random forest",
+          "file": "data/mnist_rf.json"
+        },
+        {
+          "id": "svm",
+          "name": "SVM",
+          "file": "data/mnist_svm.json"
+        }
+      ]
+    }
+  ]
+}
