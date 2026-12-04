@@ -368,8 +368,10 @@ const Squares = (() => {
       const sw = bar.append("div").attr("class", "seg-toggle");
       sw.append("span").attr("class", "lbl").text("Sort by");
       const seg = sw.append("div").attr("class", "seg");
-      [["suspicion", "Suspicion"], ["score", "Classifier score"]].forEach(([k, txt]) =>
-        seg.append("button").attr("type", "button").attr("aria-pressed", sortBy === k).text(txt)
+      [["suspicion", "Suspicion", "CLIP's score for the predicted class, highest first: the errors most likely to be label errors come first"],
+       ["score", "Classifier score", "The model's own score, highest first: the most confident mistakes come first (the original Squares order)"]]
+        .forEach(([k, txt, tip]) =>
+        seg.append("button").attr("type", "button").attr("title", tip).attr("aria-pressed", sortBy === k).text(txt)
           .on("click", () => { state.sortBy = k; state.openRow = null; renderTable(host, panel, sel, opts, state); }));
     }
 
