@@ -23,19 +23,21 @@
 //     the other columns) and fades everything else; the table lists them
 //   - inside a bin, errors are ordered by cause: label error next to the axis,
 //     then ambiguous, then model weakness
-//   - the table shows thumbnails, the neighbour vote and a 10-bar mini chart of the
-//     class scores; clicking a row opens a detail card (image, class scores,
-//     10 nearest neighbours)
+//   - the table shows thumbnails, the judge's view (CLIP zero-shot scores, or the neighbour
+//     vote for v1) and 10-bar mini charts of the class scores; clicking a row opens a
+//     detail card: image, the classifier's scores, and the judge's evidence
 //
-// Input JSON: {classes: [...], items: [{i, y, p, s, probs?, cause?, f_y?, f_p?, nbrs?}]}
+// Input JSON: {classes, params, items: [{i, y, p, s, probs?, zs?, cause?, a_y?, a_p?, nbrs?}]}
+//   zs = CLIP zero-shot scores (v2 judge); nbrs = neighbour indices (v1 judge);
+//   a_y / a_p = the judge's support for the label / the prediction (a_p = suspicion)
 
 const Squares = (() => {
   const BINS = 10;
   // ColorBrewer Paired, as in the original paper for 6-12 classes (Ren et al., Sec. 4.2).
   const PALETTE = d3.schemePaired;
   const CAUSES = ["label", "ambiguous", "model"];
-  const CAUSE_NAME = { label: "label error", ambiguous: "ambiguous", model: "model weakness (residual)" };
-  const CAUSE_SHORT = { label: "label error", ambiguous: "ambiguous", model: "model weakness" };
+  const CAUSE_NAME = { label: "suspected label error", ambiguous: "ambiguous", model: "model weakness (residual)" };
+  const CAUSE_SHORT = { label: "suspected label error", ambiguous: "ambiguous", model: "model weakness" };
   const CAUSE_GREY = { label: "#3f3f3c", ambiguous: "#8a8984", model: "#cfcdc4" };
   const CAUSE_RANK = { label: 0, ambiguous: 1, model: 2 };
   const C_PRED = "#d9534f", C_LABEL = "#3e6fb0", C_OTHER = "#b8bcc4";
@@ -132,7 +134,7 @@ const Squares = (() => {
 
     host.append("div").attr("class", "panel-title")
       .html(`<b>${title}</b> <span>accuracy ${accuracy.toFixed(3)} · n = ${data.items.length}` +
-            (data.params ? ` · k = ${data.params.k}, τ = ${data.params.tau}` : "") + `</span>`);
+            (data.params ? ` · judge: ${data.params.estimator === "knn" || data.params.k ? `CLIP ${data.params.k}-NN vote` : "CLIP zero-shot"}, τ = ${data.params.tau}` : "") + `</span>`);
     const svg = host.append("svg").attr("width", width).attr("height", m.top + plotH + m.bottom);
 
     const defs = svg.append("defs");
@@ -246,6 +248,16 @@ const Squares = (() => {
     return t;
   };
 
+  const suspicion = d => d.a_p ?? d.f_p;     // f_p: older v1 exports
+
+  function judgeSummary(d, data) {
+    if (d.zs) {
+      const top = d.zs.map((v, c) => ({ c, v })).sort((x, z) => z.v - x.v).slice(0, 2);
+      return top.map(r => `${data.classes[r.c]} ${r.v.toFixed(2)}`).join(" · ");
+    }
+    return voteSummary(d, data);
+  }
+
   function voteSummary(d, data) {
     if (!d.nbrs) return "";
     const byId = data.byId;
@@ -253,10 +265,10 @@ const Squares = (() => {
     return cnt.slice(0, 3).map(([c, n]) => `${n} ${data.classes[c]}`).join(" · ") + (cnt.length > 3 ? " · …" : "");
   }
 
-  function miniBars(td, d) {
+  function miniBars(td, d, vec = d.probs) {
     const W = 5, H = 22, gap = 1;
-    const svg = td.append("svg").attr("class", "mini").attr("width", d.probs.length * (W + gap)).attr("height", H);
-    svg.selectAll("rect").data(d.probs).join("rect")
+    const svg = td.append("svg").attr("class", "mini").attr("width", vec.length * (W + gap)).attr("height", H);
+    svg.selectAll("rect").data(vec).join("rect")
       .attr("x", (v, c) => c * (W + gap)).attr("width", W)
       .attr("y", v => H - Math.max(1, v * H)).attr("height", v => Math.max(1, v * H))
       .attr("fill", (v, c) => c === d.p ? C_PRED : c === d.y ? C_LABEL : C_OTHER);
@@ -272,32 +284,19 @@ const Squares = (() => {
     c1.append("p").attr("class", "dmeta").html(
       `#${d.i}<br>label <b style="color:${C_LABEL}">${cls[d.y]}</b><br>prediction <b style="color:${C_PRED}">${cls[d.p]}</b>` +
       (d.cause ? `<br>cause: <b>${CAUSE_NAME[d.cause]}</b>` : ""));
-    // 2 · class scores
-    const c2 = card.append("div").attr("class", "dcol");
-    c2.append("p").attr("class", "dlbl").text("Classifier scores");
-    if (d.probs) {
-      const ranked = d.probs.map((v, c) => ({ c, v })).sort((a, b) => b.v - a.v);
-      // top classes with a visible score (at most 4), plus the given label always
-      let shown = ranked.filter((r, k) => k === 0 || (k < 4 && r.v >= 0.01));
-      if (!shown.some(r => r.c === d.y)) shown = [...shown.slice(0, 3), ranked.find(r => r.c === d.y)];
-      const rest = d3.sum(ranked.filter(r => !shown.includes(r)), r => r.v);
-      const row = c2.selectAll("div.bar").data(shown).join("div").attr("class", "bar");
-      row.append("span").attr("class", "bname").text(r => cls[r.c]);
-      row.append("span").attr("class", "btrack").append("span").attr("class", "bfill")
-        .style("width", r => `${Math.max(0.5, r.v * 100)}%`)
-        .style("background", r => r.c === d.p ? C_PRED : r.c === d.y ? C_LABEL : C_OTHER)
-        .style("outline", r => r.c === d.y ? `1.5px solid ${C_LABEL}` : null);
-      row.append("span").attr("class", "bval").text(r => r.v.toFixed(2));
-      c2.append("div").attr("class", "bar muted").html(
-        `<span class="bname">other ${ranked.length - shown.length}</span><span></span><span class="bval">${rest.toFixed(2)}</span>`);
-      c2.append("p").attr("class", "dnote").html(
-        `<i class="sw" style="background:${C_PRED}"></i>prediction <i class="sw" style="background:${C_LABEL}"></i>given label`);
-    }
-    // 3 · neighbours
+    // 2 · the classifier's scores
+    scoreBars(card.append("div").attr("class", "dcol"), d, d.probs, "Classifier scores (model being diagnosed)", cls, null);
+    // 3 · the judge's evidence
     const c3 = card.append("div").attr("class", "dcol");
-    if (d.nbrs) {
+    if (d.zs) {
+      scoreBars(c3, d, d.zs, "CLIP zero-shot scores (independent judge)", cls, opts.tau);
+      if (d.cause) c3.append("p").attr("class", "dnote").text(
+        d.cause === "label" ? `CLIP gives the prediction ≥ τ: it sides with the model, not the label.`
+        : d.cause === "model" ? `CLIP gives the label ≥ τ: the label looks right, the model is wrong.`
+        : `Neither label nor prediction reaches τ in CLIP: the judge is unsure.`);
+    } else if (d.nbrs) {
       c3.append("p").attr("class", "dlbl").html(
-        `${d.nbrs.length} nearest neighbours (CLIP), most similar first · f<sub>y</sub> = ${d.f_y.toFixed(1)}, f<sub>p</sub> = ${d.f_p.toFixed(1)}`);
+        `${d.nbrs.length} nearest neighbours (CLIP), most similar first · support: label ${(d.a_y ?? d.f_y).toFixed(1)}, prediction ${suspicion(d).toFixed(1)}`);
       const grid = c3.append("div").attr("class", "nbgrid");
       d.nbrs.forEach(j => {
         const nb = data.byId.get(j);
@@ -309,7 +308,31 @@ const Squares = (() => {
       c3.append("p").attr("class", "dnote").html(
         `border = neighbour's label: <b style="color:${C_PRED}">same as prediction</b> · ` +
         `<b style="color:${C_LABEL}">same as given label</b> · grey = other`);
-    } else c3.append("p").attr("class", "dlbl").text("Correct prediction: no neighbour vote.");
+    } else c3.append("p").attr("class", "dlbl").text("Correct prediction: no cause assigned.");
+  }
+
+  // horizontal bars: top classes with a visible score (at most 4) plus the given label always;
+  // optional dashed line at tau
+  function scoreBars(host, d, vec, title, cls, tau) {
+    host.append("p").attr("class", "dlbl").text(title);
+    const ranked = vec.map((v, c) => ({ c, v })).sort((a, b) => b.v - a.v);
+    let shown = ranked.filter((r, k) => k === 0 || (k < 4 && r.v >= 0.01));
+    if (!shown.some(r => r.c === d.y)) shown = [...shown.slice(0, 3), ranked.find(r => r.c === d.y)];
+    const rest = d3.sum(ranked.filter(r => !shown.includes(r)), r => r.v);
+    const box = host.append("div").attr("class", "bars");
+    const row = box.selectAll("div.bar").data(shown).join("div").attr("class", "bar");
+    row.append("span").attr("class", "bname").text(r => cls[r.c]);
+    row.append("span").attr("class", "btrack").append("span").attr("class", "bfill")
+      .style("width", r => `${Math.max(0.5, r.v * 100)}%`)
+      .style("background", r => r.c === d.p ? C_PRED : r.c === d.y ? C_LABEL : C_OTHER);
+    row.append("span").attr("class", "bval").text(r => r.v.toFixed(2));
+    if (shown.length < ranked.length)
+      box.append("div").attr("class", "bar muted").html(
+        `<span class="bname">other ${ranked.length - shown.length}</span><span></span><span class="bval">${rest.toFixed(2)}</span>`);
+    if (tau != null)
+      box.append("div").attr("class", "tau").style("--tau", tau).append("span").text(`τ = ${tau}`);
+    host.append("p").attr("class", "dnote").html(
+      `<i class="sw" style="background:${C_PRED}"></i>prediction <i class="sw" style="background:${C_LABEL}"></i>given label`);
   }
 
   function renderTable(host, panel, sel, opts, state) {
@@ -333,7 +356,7 @@ const Squares = (() => {
     const withCause = items.some(d => d.cause);
     const sortBy = withCause ? state.sortBy : "score";
     const rows = [...items].sort(sortBy === "suspicion"
-      ? (a, b) => (b.f_p ?? -1) - (a.f_p ?? -1) || b.s - a.s
+      ? (a, b) => (suspicion(b) ?? -1) - (suspicion(a) ?? -1) || b.s - a.s
       : (a, b) => b.s - a.s);
 
     const bar = host.append("div").attr("class", "table-head");
@@ -342,14 +365,16 @@ const Squares = (() => {
     if (withCause) {
       const sw = bar.append("div").attr("class", "seg-toggle");
       sw.append("span").text("Sort by");
-      [["score", "score (original Squares)"], ["suspicion", "suspicion f_p"]].forEach(([k, txt]) =>
+      [["score", "score (original Squares)"], ["suspicion", "suspicion (judge's support for prediction)"]].forEach(([k, txt]) =>
         sw.append("button").attr("type", "button").attr("aria-pressed", sortBy === k).text(txt)
           .on("click", () => { state.sortBy = k; state.openRow = null; renderTable(host, panel, sel, opts, state); }));
     }
 
+    const hasZs = items.some(d => d.zs);
     const cols = ["#", ...(opts.sprite ? ["image"] : []), "label", "prediction", "score",
-                  ...(withCause ? ["cause", "neighbour vote", "f_p"] : []),
-                  ...(items.some(d => d.probs) ? ["class scores"] : [])];
+                  ...(withCause ? ["cause", hasZs ? "CLIP top 2" : "neighbour vote", "suspicion"] : []),
+                  ...(items.some(d => d.probs) ? ["classifier scores"] : []),
+                  ...(hasZs ? ["CLIP scores"] : [])];
     const table = host.append("table");
     table.append("thead").append("tr").selectAll("th").data(cols).join("th").text(d => d);
     const tbody = table.append("tbody");
@@ -363,10 +388,11 @@ const Squares = (() => {
       if (withCause) {
         tr.append("td").html(d.cause
           ? `<i class="sw" style="background:${CAUSE_GREY[d.cause]}"></i>${CAUSE_SHORT[d.cause]}` : "");
-        tr.append("td").attr("class", "vote").text(voteSummary(d, data));
-        tr.append("td").text(d.f_p != null ? d.f_p.toFixed(1) : "");
+        tr.append("td").attr("class", "vote").text(d.cause ? judgeSummary(d, data) : "");
+        tr.append("td").text(suspicion(d) != null ? suspicion(d).toFixed(2) : "");
       }
       if (d.probs) miniBars(tr.append("td"), d);
+      if (hasZs) { const td = tr.append("td"); if (d.zs) miniBars(td, d, d.zs); }
       if (opts.sprite) {
         tr.style("cursor", "pointer").on("click", () => {
           state.openRow = state.openRow === d.i ? null : d.i;
@@ -395,6 +421,7 @@ const Squares = (() => {
     const container = d3.select(root);
     const panels = await Promise.all(panelsSpec.map(async (p, k) => {
       const data = await d3.json(p.file);
+      if (data.params && data.params.tau != null) opts.tau = data.params.tau;
       data.byId = new Map(data.items.map(d => [d.i, d]));
       return { ...p, id: `panel${k}`, data };
     }));

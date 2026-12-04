@@ -4,54 +4,68 @@ DS-GA 3001 Visualization for Machine Learning · Final project
 Qixin Fu (qf2078) · Wenshan Zhang (wz3191)
 
 Triage Squares extends **Squares** (Ren et al., IEEE TVCG 2017) so that every misclassified
-instance is attributed to a likely cause — **label error**, **inherent ambiguity**, or
-**model weakness (residual)** — using a neighbourhood vote in an independent CLIP embedding
-space. The main analysis set is the CIFAR-10 test set (10,000 images).
+instance is attributed to a likely cause — **suspected label error**, **ambiguous**, or
+**model weakness (residual)** — by asking an independent judge, CLIP, for a second opinion.
+The system is model-agnostic: it needs the images, their labels, the class names and the
+classifier's output probabilities (no model weights). The main analysis set is the CIFAR-10
+test set (10,000 images); ResNet20 is the classifier being diagnosed.
 
 ## Pipeline
 
 ```
-CIFAR-10 test ──► ResNet20 ──► predicted class p, score s ─┐
-        │                                                  ├─► kNN + rules ─► web/data/cifar10.json ─► D3 view
-        └────────► CLIP ViT-B/32 ──► k nearest other test images ┘
+CIFAR-10 test ──► ResNet20 (any classifier) ──► class probabilities, prediction p, score s ─┐
+        │                                                                                  ├─► rule ─► web/data/cifar10.json ─► D3 view
+        └────────► CLIP ViT-B/32 zero-shot (class names only) ──► support for y and for p ─┘
 Answer keys (CIFAR-10H, confirmed label errors, synthetic flips) ──► evaluation only
 ```
 
-The system never sees the answer keys; they are used only in `04_eval`.
+The system never sees the answer keys; they are used only in the evaluation.
 
 ## Repository layout
 
 | Path | What it is |
 | --- | --- |
 | `notebooks/01_mnist_export.py` | MNIST (7×7) random forest + SVM → JSON, only to validate our Squares implementation |
-| `notebooks/02_cifar_features.py` | Run once on Colab (GPU): ResNet20 probabilities, CLIP features, thumbnail sprite, answer keys |
-| `notebooks/03_triage.py` | kNN in CLIP space + decision rules → `web/data/cifar10.json`; quick checks and cleanlab baseline |
+| `notebooks/02_cifar_features.py` | Run once on Colab (GPU): ResNet20 probabilities, CLIP image features, thumbnail sprite, answer keys |
+| `notebooks/02b_clip_text.py` | CLIP zero-shot class embeddings from the class names (seconds, CPU is fine) |
+| `notebooks/03_triage.py` | Judge + decision rule → `web/data/cifar10.json`; quick checks and cleanlab baseline |
+| `notebooks/03b_compare_estimators.py` | v1 vs v2 against CIFAR-10H on a dev / holdout split (evaluation only) |
 | `notebooks/04_eval.ipynb` | Evaluation E1–E4 and sensitivity analysis (to be added) |
 | `web/` | D3 Squares view (`index.html` with inline styles, `squares.js`) and the JSON it reads |
 | `data/` | Raw data and `.npy` features — **not tracked by git** (shared drive) |
 | `results/` | Figures for the report |
 
-## Decision rule (initial version)
+## Decision rule
 
-For each misclassified test image with label `y` and prediction `p`, find the `k` nearest
-*other* test images in CLIP space (cosine; the image itself excluded), so each label is judged
-only by the labels of other images. In synthetic-flip experiments the neighbours carry the
-flipped labels too, so the noise in the votes matches the noise being detected.
-Let `f_y` / `f_p` be the fraction of neighbours labelled `y` / `p`. The neighbour majority
-must reach the vote threshold `tau` (default: at least 6 of 10 neighbours).
+For each misclassified test image with label `y` and prediction `p`, the judge gives a support
+for the label, `a_y`, and for the prediction, `a_p`. One rule for every judge:
 
 ```
-if f_p >= tau    -> label error       (neighbour majority = prediction)
-elif f_y >= tau  -> model weakness    (neighbour majority = label; residual)
-else             -> ambiguous         (no class reaches tau, a tie, or the majority is a third class)
-defaults: k = 10, tau = 0.6
+if a_p >= tau    -> suspected label error   (the judge sides with the prediction)
+elif a_y >= tau  -> model weakness          (the judge sides with the label; residual)
+else             -> ambiguous               (the judge is unsure, or favours a third class)
+default: tau = 0.6
 ```
 
-`f_p` is also the suspicion score: all errors are reviewed by `f_p`, highest first (ties broken by the classifier score `s`).
+`a_p` is also the suspicion score: errors are reviewed by `a_p`, highest first (ties broken by the
+classifier score `s`). The score `s` itself is not used to assign causes. With tau > 0.5 the three
+categories are mutually exclusive; at tau = 0.5 a tie between label and prediction counts as ambiguous.
 
-Sensitivity is checked over k ∈ {5, 10, 20, 50} × tau ∈ {0.5, 0.6, 0.7, 0.8}. With tau > 0.5 the
-three categories are mutually exclusive regardless of the order of checks; at tau = 0.5 a 5–5 tie
-between label and prediction counts as ambiguous.
+**Judges** (`--estimator`):
+
+- **v2, zero-shot (default).** `a` = CLIP zero-shot probabilities: the image embedding is compared
+  with text embeddings of the class names, averaged over the 18 CIFAR-10 prompt templates of the
+  CLIP paper. It uses no labels, so it cannot inherit label noise, and needs no training on a new
+  dataset — only class names.
+- **v1, neighbour vote.** `a` = fraction of the `k` nearest *other* test images in CLIP space whose
+  label is `y` / `p` (default k = 10). In synthetic-flip experiments the neighbours carry the flipped
+  labels too.
+
+v2 replaced v1 after v1's suspected label errors were checked against CIFAR-10H: many were images
+humans label as given (e.g. #7214, a ragdoll cat; #7559, a ship seen from above). The choice was made
+on a random dev half of the test set and confirmed once on the holdout half (`03b_compare_estimators.py`).
+
+Sensitivity is checked over tau ∈ {0.5, 0.6, 0.7, 0.8} (and k ∈ {5, 10, 20, 50} for v1).
 
 ## How to run
 
@@ -64,8 +78,12 @@ pip install -r requirements.txt
 # Phase 2 – upload 02_cifar_features.py to Colab (GPU runtime), run it,
 #           download phase2_outputs.zip and unzip it in the repository root
 
+# Phase 2b – zero-shot class embeddings (local or Colab)
+# python notebooks/02b_clip_text.py
+
 # Phase 3 – cause assignment (local)
-# python notebooks/03_triage.py --k 10 --tau 0.6
+# python notebooks/03_triage.py                         # v2 zero-shot, tau = 0.6
+# python notebooks/03_triage.py --estimator knn --k 10  # v1
 
 # View
 cd web && python -m http.server 8000   # open http://localhost:8000

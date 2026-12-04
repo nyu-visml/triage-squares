@@ -1,29 +1,33 @@
 """Phase 3: assign a likely cause to every misclassified CIFAR-10 test image.
 
-Inputs (from 02_cifar_features.py, in ./data):
-  test_labels.npy, test_probs.npy, clip_test.npy
-Output:
-  web/data/cifar10.json  -- one item per test image: i, y, p, s, probs (10 class scores);
-                            errors also get cause, f_y, f_p and nbrs (indices into the TEST set)
-  data/clip_knn50.npy    -- (10000, 50) CLIP neighbours of every test image, nearest first.
-                            The first k columns are the k-NN for any k <= 50, so the
-                            evaluation (sensitivity analysis) can reuse them without recomputing.
-
-Neighbours are the k nearest OTHER test images in CLIP space (the image itself is
-excluded), so each label is judged only by the labels of other images. With flipped
-labels (evaluation) the neighbours carry the flipped labels too.
-
-Decision rule (fixed before evaluation; see README). Among the k neighbours, the
-majority class must receive at least tau * k votes (default 6 of 10):
-  if f_p >= tau    -> label      (neighbour majority = prediction)
-  elif f_y >= tau  -> model      (neighbour majority = label; residual: errors not explained by the data)
-  else             -> ambiguous  (no class reaches tau, a label/prediction tie, or the majority is a third class)
-f_p doubles as the suspicion score: all errors are reviewed by f_p, highest first (ties by score s).
+An independent judge (CLIP, never trained on these labels' errors) gives, for each error with
+label y and prediction p, a support for the label a_y and a support for the prediction a_p.
+One rule for every judge (tau fixed before evaluation, default 0.6):
+  if a_p >= tau    -> label      (suspected label error: the judge sides with the prediction)
+  elif a_y >= tau  -> model      (model weakness, residual: the judge sides with the label)
+  else             -> ambiguous  (the judge is unsure, or favours a third class)
+a_p is also the suspicion score: errors are reviewed by a_p, highest first (ties by score s).
 The classifier score s is NOT used for assignment, only for ordering inside the view.
 
+Two judges (--estimator):
+  zeroshot (default, v2) a = CLIP zero-shot probabilities, softmax(scale * img @ text.T), from the
+                         class names and the 18 CIFAR-10 prompt templates of the CLIP paper.
+                         Uses no labels at all, so it cannot inherit label noise.
+  knn      (v1)          a = vote fractions of the k nearest OTHER test images in CLIP space.
+v2 replaced v1 after v1's "label errors" were checked against CIFAR-10H; the choice was made on a
+dev half of the test set and confirmed once on the holdout half (03b_compare_estimators.py).
+
+Inputs (./data): test_labels, test_probs, clip_test (Phase 2); clip_text, clip_logit_scale (Phase 2b)
+Output:
+  web/data/cifar10.json -- one item per test image: i, y, p, s, probs (10 classifier scores);
+                           zeroshot: every item also has zs (10 CLIP zero-shot scores);
+                           errors also get cause, a_y, a_p (and nbrs with --estimator knn)
+  data/clip_knn50.npy   -- (10000, 50) CLIP neighbours of every test image, nearest first (knn only)
+
 Usage:
-  python notebooks/03_triage.py                  # defaults k=10 tau=0.6
-  python notebooks/03_triage.py --k 20 --tau 0.7 --no-export
+  python notebooks/03_triage.py                              # v2, tau = 0.6
+  python notebooks/03_triage.py --estimator knn --k 10       # v1
+  python notebooks/03_triage.py --tau 0.7 --no-export
 """
 import argparse
 import json
@@ -60,33 +64,53 @@ def knn(emb, k, batch=1000):
     return idx
 
 
+def rule(a_y, a_p, tau=0.6):
+    """The decision rule shared by all judges. a_y / a_p: the judge's support for label / prediction.
+    For tau > 0.5 at most one class can reach the threshold, so the order of checks does not matter.
+    For tau <= 0.5 a tie between label and prediction counts as ambiguous."""
+    cause = np.full(len(a_y), "ambiguous", dtype=object)
+    cause[(a_y >= tau) & (a_y > a_p)] = "model"
+    cause[(a_p >= tau) & (a_p > a_y)] = "label"
+    return cause
+
+
 def assign(y, p, nbr_labels, tau=0.6):
-    """Return (cause array, f_y, f_p) for errors with labels y, predictions p.
-    f_p is also the suspicion score: the higher, the more likely the label is wrong."""
-    f_y = (nbr_labels == y[:, None]).mean(1)
-    f_p = (nbr_labels == p[:, None]).mean(1)
-    cause = np.full(len(y), "ambiguous", dtype=object)
-    # For tau > 0.5 at most one class can reach the threshold, so the order of checks does not matter.
-    # For tau <= 0.5 a tie between label and prediction (e.g. 5 vs 5 of 10) counts as ambiguous.
-    cause[(f_y >= tau) & (f_y > f_p)] = "model"
-    cause[(f_p >= tau) & (f_p > f_y)] = "label"
-    return cause, f_y, f_p
+    """v1: supports are neighbour vote fractions. Returns (cause, a_y, a_p)."""
+    a_y = (nbr_labels == y[:, None]).mean(1)
+    a_p = (nbr_labels == p[:, None]).mean(1)
+    return rule(a_y, a_p, tau), a_y, a_p
+
+
+def zero_shot_probs(emb, text, scale):
+    """CLIP zero-shot class probabilities of images (emb) given class embeddings (text)."""
+    z = scale * l2norm(emb) @ l2norm(text).T
+    z = z - z.max(1, keepdims=True)
+    e = np.exp(z)
+    return e / e.sum(1, keepdims=True)
+
+
+def triage_zeroshot(labels, preds, zs, tau=0.6):
+    """v2: supports are CLIP zero-shot probabilities. They do not depend on any label, so with
+    flipped labels (evaluation) only y changes. Returns (err indices, cause, a_y, a_p)."""
+    err = np.flatnonzero(preds != labels)
+    a_y, a_p = zs[err, labels[err]], zs[err, preds[err]]
+    return err, rule(a_y, a_p, tau), a_y, a_p
 
 
 def triage(labels, preds, nbrs, tau=0.6):
-    """Assign a cause to every error under the given labels (clean or flipped).
+    """v1: assign a cause to every error under the given labels (clean or flipped).
     nbrs: (N, k) neighbour indices from knn(). The votes use the same labels, so
     flipped labels also contaminate the neighbours, as they would in practice.
-    Returns (err indices, cause, f_y, f_p)."""
+    Returns (err indices, cause, a_y, a_p)."""
     err = np.flatnonzero(preds != labels)
-    cause, f_y, f_p = assign(labels[err], preds[err], labels[nbrs[err]], tau)
-    return err, cause, f_y, f_p
+    cause, a_y, a_p = assign(labels[err], preds[err], labels[nbrs[err]], tau)
+    return err, cause, a_y, a_p
 
 
-def suspicion_ranking(err_idx, f_p, s):
-    """Review order for 'find wrong labels' (E2, "ours"): all errors by suspicion f_p,
-    highest first; ties (f_p takes only k + 1 values) broken by classifier score s, highest first."""
-    order = np.lexsort((-s, -f_p))
+def suspicion_ranking(err_idx, a_p, s):
+    """Review order for 'find wrong labels' (E2, "ours"): all errors by suspicion a_p,
+    highest first; ties broken by classifier score s, highest first."""
+    order = np.lexsort((-s, -a_p))
     return err_idx[order]
 
 
@@ -113,25 +137,32 @@ def load_confirmed_errors(path=DATA / "cifar10_mturk.json"):
 # ------------------------------------------------------------------ main
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--k", type=int, default=10)
+    ap.add_argument("--estimator", choices=["zeroshot", "knn"], default="zeroshot")
+    ap.add_argument("--k", type=int, default=10, help="neighbours (knn only)")
     ap.add_argument("--tau", type=float, default=0.6)
     ap.add_argument("--no-export", action="store_true")
     a = ap.parse_args()
 
     y = np.load(DATA / "test_labels.npy")
     probs = np.load(DATA / "test_probs.npy")
-    emb = np.load(DATA / "clip_test.npy")
-
+    emb = np.load(DATA / "clip_test.npy").astype(np.float32)
     p, s = probs.argmax(1), probs.max(1)
-    knn_path = DATA / "clip_knn50.npy"
-    if knn_path.exists():
-        nbrs_all = np.load(knn_path)[:, :a.k]
+
+    zs, nbrs = None, None
+    if a.estimator == "zeroshot":
+        zs = zero_shot_probs(emb, np.load(DATA / "clip_text.npy"), float(np.load(DATA / "clip_logit_scale.npy")))
+        print(f"CLIP zero-shot accuracy {(zs.argmax(1) == y).mean():.4f}")
+        err, cause, a_y, a_p = triage_zeroshot(y, p, zs, a.tau)
     else:
-        nbrs50 = knn(emb, 50)
-        np.save(knn_path, nbrs50)
-        nbrs_all = nbrs50[:, :a.k]
-    err, cause, f_y, f_p = triage(y, p, nbrs_all, a.tau)
-    nbrs = nbrs_all[err]
+        knn_path = DATA / "clip_knn50.npy"
+        if knn_path.exists():
+            nbrs_all = np.load(knn_path)[:, :a.k]
+        else:
+            nbrs50 = knn(emb, 50)
+            np.save(knn_path, nbrs50)
+            nbrs_all = nbrs50[:, :a.k]
+        err, cause, a_y, a_p = triage(y, p, nbrs_all, a.tau)
+        nbrs = nbrs_all[err]
     print(f"accuracy {1 - len(err) / len(y):.4f}, {len(err)} errors")
     for c in CAUSES:
         print(f"  {c:9s} {np.sum(cause == c):5d}")
@@ -144,7 +175,7 @@ def main():
         pos = {int(i): j for j, i in enumerate(err)}
         print("  their assigned causes:",
               {c: int(sum(cause[pos[i]] == c for i in hit)) for c in CAUSES})
-        ours = suspicion_ranking(err, f_p, s[err])
+        ours = suspicion_ranking(err, a_p, s[err])
         print(f"  recall@50  suspicion   {recall_at(ours, truth, 50):.3f}")
         print(f"  recall@50  score-based {recall_at(err[np.argsort(-s[err])], truth, 50):.3f}")
         try:
@@ -161,11 +192,15 @@ def main():
     items = [{"i": int(i), "y": int(y[i]), "p": int(p[i]), "s": round(float(s[i]), 3),
               "probs": [round(float(v), 3) for v in probs[i]]}
              for i in range(len(y))]
+    if zs is not None:
+        for i in range(len(y)):
+            items[i]["zs"] = [round(float(v), 3) for v in zs[i]]
     for j, i in enumerate(err):
-        items[i].update(cause=cause[j], f_y=round(float(f_y[j]), 2),
-                        f_p=round(float(f_p[j]), 2), nbrs=nbrs[j].tolist())
+        items[i].update(cause=cause[j], a_y=round(float(a_y[j]), 3), a_p=round(float(a_p[j]), 3))
+        if nbrs is not None:
+            items[i]["nbrs"] = nbrs[j].tolist()
     WEB.mkdir(parents=True, exist_ok=True)
-    meta = {"k": a.k, "tau": a.tau, "emb": "clip"}
+    meta = {"estimator": a.estimator, "tau": a.tau, **({"k": a.k} if a.estimator == "knn" else {})}
     with open(WEB / "cifar10.json", "w") as f:
         json.dump({"classes": CLASSES, "params": meta, "items": items}, f)
     print(f"wrote {WEB / 'cifar10.json'}")
