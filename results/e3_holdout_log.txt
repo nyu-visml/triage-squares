@@ -1,0 +1,24 @@
+E3 on the HOLDOUT half (run once; do not change any setting after this)
+
+== v2 zero-shot: 359 errors in this half; humans reject the label (L < 0.5) for 7.5% (base rate)
+   system cause                n  med L  med H  humans: wrong label       humans: unsure        humans: agree   none  2+ cats
+   suspected label error      29   0.78   0.88             7 ( 24%)             9 ( 31%)            10 ( 34%)      8        5
+   ambiguous                 104   0.86   0.73             4 (  4%)            25 ( 24%)            43 ( 41%)     35        3
+   model weakness            226   0.96   0.24             3 (  1%)            16 (  7%)           173 ( 77%)     37        3
+   AUROC-1  L: label error < model weakness     0.783  [0.697, 0.868]   (n = 29 vs 226)
+   AUROC-2  H: ambiguous > other causes         0.705  [0.647, 0.764]   (n = 104 vs 255)
+   AUROC-3  L: model weakness > other causes    0.736  [0.678, 0.787]   (n = 226 vs 133)
+
+== v1 neighbour vote: 359 errors in this half; humans reject the label (L < 0.5) for 7.5% (base rate)
+   system cause                n  med L  med H  humans: wrong label       humans: unsure        humans: agree   none  2+ cats
+   suspected label error      36   0.84   0.79             5 ( 14%)            11 ( 31%)            13 ( 36%)     11        4
+   ambiguous                 101   0.88   0.61             6 (  6%)            24 ( 24%)            49 ( 49%)     26        4
+   model weakness            222   0.96   0.27             3 (  1%)            15 (  7%)           164 ( 74%)     43        3
+   AUROC-1  L: label error < model weakness     0.733  [0.633, 0.821]   (n = 36 vs 222)
+   AUROC-2  H: ambiguous > other causes         0.641  [0.577, 0.700]   (n = 101 vs 258)
+   AUROC-3  L: model weakness > other causes    0.681  [0.625, 0.738]   (n = 222 vs 137)
+
+leakage (E2 flips, 3%, 5 seeds): flipped AND misclassified images assigned 'model weakness'
+   v2 zero-shot         4/1487 = 0.269%  (Wilson 95% [0.105%, 0.690%])
+   v1 neighbour vote    2/1487 = 0.134%  (Wilson 95% [0.037%, 0.489%])
+figure: /sessions/rcw-01m2zpug6tcc8gbcbuumlqjt/mnt/triage-squares/results/e3_holdout.png

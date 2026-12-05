@@ -1,0 +1,7 @@
+judge,half,cause,n,median_L,median_H,humans: wrong label,humans: unsure,humans: agree,none,in_2plus
+v2 zero-shot,dev,suspected label error,34,0.8348416289592759,0.6458385061961058,4,8,12,11,1
+v2 zero-shot,dev,ambiguous,138,0.8653348131705513,0.6221278484544843,7,30,62,43,4
+v2 zero-shot,dev,model weakness,210,0.9607843137254902,0.2695488993602359,3,14,149,46,2
+v1 neighbour vote,dev,suspected label error,49,0.8461538461538461,0.6193821949976688,5,10,18,18,2
+v1 neighbour vote,dev,ambiguous,125,0.8823529411764706,0.5450897176747251,6,28,61,33,3
+v1 neighbour vote,dev,model weakness,208,0.9603921568627451,0.27790019790455306,3,14,144,49,2
