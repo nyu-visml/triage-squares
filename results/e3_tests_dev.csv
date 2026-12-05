@@ -1,0 +1,9 @@
+judge,half,test,n_pos,n_neg,auroc,ci_lo,ci_hi
+v2 zero-shot,dev,AUROC-1  L: label error < model weakness,34,210,0.7217787114845937,0.6163988095238095,0.8145010504201681
+v2 zero-shot,dev,AUROC-2  H: ambiguous > other causes,138,244,0.6688049417913994,0.6135472350914707,0.7229678961748635
+v2 zero-shot,dev,AUROC-3  L: model weakness > other causes,210,172,0.701827242524917,0.6463057170542637,0.7520521871539313
+v1 neighbour vote,dev,AUROC-1  L: label error < model weakness,49,208,0.7181122448979592,0.6305263932496076,0.7959257260596546
+v1 neighbour vote,dev,AUROC-2  H: ambiguous > other causes,125,257,0.6338832684824903,0.5785501945525292,0.691579766536965
+v1 neighbour vote,dev,AUROC-3  L: model weakness > other causes,208,174,0.6870440981432361,0.6321517876878869,0.7371414953580901
+v2 zero-shot,all,leakage,4,1487,0.0026899798251513113,nan,nan
+v1 neighbour vote,all,leakage,2,1487,0.0013449899125756557,nan,nan

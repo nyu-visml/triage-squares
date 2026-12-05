@@ -38,6 +38,7 @@ const Squares = (() => {
   const CAUSES = ["label", "ambiguous", "model"];
   const CAUSE_NAME = { label: "suspected label error", ambiguous: "ambiguous", model: "model weakness (residual)" };
   const CAUSE_SHORT = { label: "suspected label error", ambiguous: "ambiguous", model: "model weakness" };
+  const CAUSE_TOTAL_NAME = { label: "suspected label errors", ambiguous: "ambiguous", model: "model weakness" };
   const CAUSE_GREY = { label: "#3f3f3c", ambiguous: "#8a8984", model: "#cfcdc4" };
   const CAUSE_RANK = { label: 0, ambiguous: 1, model: 2 };
   const C_PRED = "#d9534f", C_LABEL = "#3e6fb0", C_OTHER = "#b8bcc4";
@@ -134,7 +135,11 @@ const Squares = (() => {
 
     host.append("div").attr("class", "panel-title")
       .html(`<b>${title}</b> <span>accuracy ${accuracy.toFixed(3)} · n = ${data.items.length}` +
-            (data.params ? ` · judge: ${data.params.estimator === "knn" || data.params.k ? `CLIP ${data.params.k}-NN vote` : "CLIP zero-shot"}, τ = ${data.params.tau}` : "") + `</span>`);
+            (data.params ? ` · judge: ${data.params.estimator === "knn" || data.params.k ? `CLIP ${data.params.k}-NN vote` : "CLIP zero-shot"}, τ = ${data.params.tau}` : "") +
+            (causeView ? " · " + CAUSES.map(k => {
+              const n = d3.sum(causeCounts, cnt => cnt[k]);
+              return `<i class="sw" style="background:${CAUSE_GREY[k]}"></i>${n} ${CAUSE_TOTAL_NAME[k]}`;
+            }).join(" · ") : "") + `</span>`);
     const svg = host.append("svg").attr("width", width).attr("height", m.top + plotH + m.bottom);
 
     const defs = svg.append("defs");
@@ -198,13 +203,15 @@ const Squares = (() => {
       const bars = svg.append("g").attr("class", "cause-bars");
       d3.range(C).forEach(c => {
         const cnt = causeCounts[c], tot = d3.sum(CAUSES, k => cnt[k]);
+        // one model: share of the column's errors; comparing models: count, on a scale shared by all panels
+        const scaleTot = opts.causeMax || tot;
         const x0 = m.left + c * colW + 7;
         let x = x0;
         bars.append("rect").attr("class", "cause-track").attr("x", x0).attr("y", barY)
           .attr("width", barW).attr("height", barH);
         CAUSES.forEach(k => {
           if (!cnt[k]) return;
-          const w = barW * cnt[k] / tot;
+          const w = barW * cnt[k] / scaleTot;
           bars.append("rect").datum({ col: c, cause: k })
             .attr("class", "cause-seg").attr("x", x).attr("y", barY).attr("width", w).attr("height", barH)
             .attr("fill", CAUSE_GREY[k]).attr("tabindex", 0).attr("role", "button")
@@ -478,6 +485,9 @@ const Squares = (() => {
       const f = opts.scale === "sqrt" ? Math.sqrt : n => n;
       const ms = panels.map(p => maxStack(buildGroups(p.data, opts.causeView && hasCauses(p.data)).groups, f));
       const maxStackAll = { right: d3.max(ms, d => d.right), left: d3.max(ms, d => d.left) };
+      // comparison: the largest column error count over all panels sets one width scale for the cause bars
+      const causeMax = panels.length > 1 ? d3.max(panels, p => d3.max(buildGroups(p.data, true).causeCounts,
+        cnt => d3.sum(CAUSES, k => cnt[k]))) || null : null;
       const views = container.append("div").attr("class", "views");
       const tableHost = container.append("div").attr("class", "instance-table");
       const sameSel = (a, b) => a && b && a.type === b.type &&
@@ -490,7 +500,7 @@ const Squares = (() => {
         applySelection(tableHost);
       };
       panels.forEach(p => drawPanel(views.append("div").attr("class", "panel"), p,
-        { ...opts, maxStack: maxStackAll, tooltip, onSelect }));
+        { ...opts, maxStack: maxStackAll, causeMax, tooltip, onSelect }));
       selected = null;
       applySelection(tableHost);
     }
