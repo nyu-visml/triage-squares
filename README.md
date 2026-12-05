@@ -114,6 +114,6 @@ cd web && python -m http.server 8000   # open http://localhost:8000
 - [x] Phase 1 · Baseline Squares on MNIST
 - [x] Phase 2 · CIFAR-10 predictions and CLIP features
 - [x] Phase 3 · Cause assignment + cleanlab baseline
-- [ ] Phase 4 · Cause-aware view
-- [ ] Phase 5 · Evaluation (E1–E4, sensitivity) and case studies
+- [x] Phase 4 · Cause-aware view
+- [x] Phase 5 · Evaluation (E1–E4, sensitivity) and case studies
 - [ ] Phase 6 · Final report and demo
